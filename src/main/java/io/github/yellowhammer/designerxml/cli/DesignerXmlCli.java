@@ -57,6 +57,7 @@ import io.github.yellowhammer.designerxml.cf.ProjectMetadataGraphDto;
 import io.github.yellowhammer.designerxml.cf.ProjectMetadataTreeBuilder;
 import io.github.yellowhammer.designerxml.cf.ProjectMetadataTreeDto;
 import io.github.yellowhammer.designerxml.cf.StandardCommandLabels;
+import io.github.yellowhammer.onescript.OneScriptLibrary;
 import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -124,6 +125,7 @@ import java.util.concurrent.Callable;
     DesignerXmlCli.InitEmptyCfeCmd.class,
     DesignerXmlCli.CfValidateDumpCmd.class,
     DesignerXmlCli.ProjectMetadataTreeCmd.class,
+    DesignerXmlCli.OneScriptLibraryCmd.class,
     DesignerXmlCli.CfMdGraphCmd.class,
     ServeCmd.class
   },
@@ -868,6 +870,36 @@ public final class DesignerXmlCli implements Callable<Integer> {
             : new GsonBuilder().disableHtmlEscaping().create();
         System.out.println(gson.toJson(dto));
       } catch (Exception e) {
+        System.err.println(e.getMessage());
+        return 2;
+      }
+      return 0;
+    }
+  }
+
+  @Command(
+    name = "onescript-library",
+    description = "Классы, модули и контроллеры проекта OneScript в JSON."
+  )
+  static final class OneScriptLibraryCmd implements Callable<Integer> {
+    @Parameters(index = "0", description = "Корень проекта")
+    Path projectRoot;
+
+    @Option(names = "--exclude-dir", description = "Каталог тестов или задач")
+    java.util.List<String> excludedDirectories = java.util.List.of();
+
+    @Option(names = "--pretty", description = "Форматировать JSON")
+    boolean pretty;
+
+    @Override
+    public Integer call() {
+      try {
+        GsonBuilder gson = new GsonBuilder().disableHtmlEscaping();
+        if (pretty) {
+          gson.setPrettyPrinting();
+        }
+        System.out.println(gson.create().toJson(OneScriptLibrary.read(projectRoot, excludedDirectories)));
+      } catch (IOException e) {
         System.err.println(e.getMessage());
         return 2;
       }
