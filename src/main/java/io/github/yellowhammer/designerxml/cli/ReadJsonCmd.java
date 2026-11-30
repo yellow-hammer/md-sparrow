@@ -25,6 +25,8 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.cf.ChildChoiceProperties;
+import io.github.yellowhammer.designerxml.cf.ObjectPropertyInheritance;
 import io.github.yellowhammer.designerxml.cf.EnumValueLabels;
 import io.github.yellowhammer.designerxml.cf.ChildContentFile;
 import io.github.yellowhammer.designerxml.cf.MetaDataObjectHeadReader;
@@ -179,6 +181,8 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-object-rights-get",
     "cf-md-exchange-plan-content-get",
     "cf-md-predefined-get",
+    "cf-md-child-choice-get",
+    "cf-md-object-inheritance-get",
     "cf-md-additional-indexes-get",
     "cf-md-characteristics-get",
     "cf-md-standard-attributes-get",
@@ -496,6 +500,15 @@ final class ReadJsonCmd implements Callable<Integer> {
         var object = p.reqPath(p.objectXml, "objectXml");
         return gson.toJson(ObjectComposition.read(object, EdtLayout.isObjectFile(object) ? null : p.version(),
           p.req(p.tag, "tag")));
+      }
+      case "cf-md-object-inheritance-get": {
+        Path file = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(ObjectPropertyInheritance.read(file, p.reqPath(p.configurationXml, "configurationXml"),
+          EdtLayout.isObjectFile(file) ? null : p.version()));
+      }
+      case "cf-md-child-choice-get": {
+        return gson.toJson(ChildChoiceProperties.read(p.reqPath(p.objectXml, "objectXml"),
+          p.req(p.kind, "kind"), p.req(p.name, "name"), p.tabularSection));
       }
       case "cf-md-standard-attributes-get": {
         var object = p.reqPath(p.objectXml, "objectXml");

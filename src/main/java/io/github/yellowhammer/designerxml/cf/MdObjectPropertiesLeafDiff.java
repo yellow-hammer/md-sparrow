@@ -37,13 +37,25 @@ public final class MdObjectPropertiesLeafDiff {
    *   иначе замена прямого дочернего элемента {@code Properties} объекта ({@code Catalog} / …).
    * @param namedChildObjectInternalName имя из {@code Name} (реквизит / ТЧ), только для именованного дочернего объекта
    * @param type новый тип, если заменяется {@code Type} узла; иначе {@code null}
+   * @param tabularSection имя табличной части у её реквизита
    */
   public record GranularPatchChange(
     String mdElementLocalName,
     String replacementElementXml,
     String namedChildContainerLocal,
     String namedChildObjectInternalName,
-    MdTypeDescriptionDto type) {
+    MdTypeDescriptionDto type,
+    String tabularSection) {
+
+    private GranularPatchChange(String mdElementLocalName, String replacementElementXml, String namedChildContainerLocal,
+                                String namedChildObjectInternalName, MdTypeDescriptionDto type) {
+      this(mdElementLocalName, replacementElementXml, namedChildContainerLocal, namedChildObjectInternalName, type, null);
+    }
+
+    GranularPatchChange inSection(String name) {
+      return new GranularPatchChange(mdElementLocalName, replacementElementXml, namedChildContainerLocal,
+        namedChildObjectInternalName, type, name);
+    }
 
     public static GranularPatchChange objectProperty(String mdElementLocalName, String replacementElementXml) {
       return new GranularPatchChange(mdElementLocalName, replacementElementXml, null, null, null);
@@ -113,6 +125,17 @@ public final class MdObjectPropertiesLeafDiff {
     // попадала бы в список дважды и вторая резала бы уже изменённый XML по старым смещениям.
     appendNamedChildSynonymComment("Attribute", baseline.attributes, incoming.attributes, out);
     appendNamedChildSynonymComment("TabularSection", baseline.tabularSections, incoming.tabularSections, out);
+    if (baseline.tabularSections != null && incoming.tabularSections != null) {
+      for (int index = 0; index < baseline.tabularSections.size(); index++) {
+        var before = baseline.tabularSections.get(index);
+        var after = incoming.tabularSections.get(index);
+        if (namedListSameStructure(before.attributes, after.attributes)) {
+          var nested = new ArrayList<GranularPatchChange>();
+          appendNamedChildSynonymComment("Attribute", before.attributes, after.attributes, nested);
+          nested.stream().map(change -> change.inSection(after.name)).forEach(out::add);
+        }
+      }
+    }
     appendNamedChildSynonymComment("Dimension", baseline.dimensions, incoming.dimensions, out);
     appendNamedChildSynonymComment("Resource", baseline.resources, incoming.resources, out);
     for (MdObjectPropertiesEdit.NamedChildDef def : MdObjectPropertiesEdit.NAMED_CHILDREN) {

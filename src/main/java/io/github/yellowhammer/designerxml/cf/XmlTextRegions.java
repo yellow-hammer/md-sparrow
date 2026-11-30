@@ -72,6 +72,14 @@ final class XmlTextRegions {
               String name = prefix == null || prefix.isEmpty() ? reader.getLocalName() : prefix + ":" + reader.getLocalName();
               var node = new Element(reader.getLocalName(), name, reader.getNamespaceURI(),
                 reader.getAttributeValue(null, "id"), start, openEnd);
+              String xsiType = reader.getAttributeValue("http://www.w3.org/2001/XMLSchema-instance", "type");
+              if (xsiType != null) {
+                int separator = xsiType.indexOf(':');
+                node.type = xsiType.substring(separator + 1);
+                node.typeNamespace = reader.getNamespaceURI(separator < 0 ? "" : xsiType.substring(0, separator));
+              }
+              String nil = reader.getAttributeValue("http://www.w3.org/2001/XMLSchema-instance", "nil");
+              node.nil = "true".equals(nil) || "1".equals(nil);
               for (int i = 0; i < reader.getAttributeCount(); i++) {
                 if (reader.getAttributeNamespace(i) == null || reader.getAttributeNamespace(i).isEmpty()) {
                   node.attributes.put(reader.getAttributeLocalName(i), reader.getAttributeValue(i));
@@ -126,6 +134,9 @@ final class XmlTextRegions {
     final StringBuilder text = new StringBuilder();
     final Map<String, String> namespaces = new LinkedHashMap<>();
     final Map<String, String> attributes = new LinkedHashMap<>();
+    String type;
+    String typeNamespace;
+    boolean nil;
     int closeStart;
     int end;
 
