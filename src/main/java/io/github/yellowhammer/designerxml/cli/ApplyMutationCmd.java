@@ -29,6 +29,8 @@ import com.google.gson.JsonSyntaxException;
 import io.github.yellowhammer.bsl.BspVersions;
 import io.github.yellowhammer.designerxml.Cancellation;
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.cf.ChildChoiceProperties;
+import io.github.yellowhammer.designerxml.cf.ObjectPropertyInheritance;
 import io.github.yellowhammer.designerxml.cf.CfLayout;
 import io.github.yellowhammer.designerxml.cf.CfMdObjectMutations;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
@@ -250,6 +252,8 @@ final class ApplyMutationCmd implements Callable<Integer> {
     "cf-md-object-duplicate",
     "cf-md-exchange-plan-content-set",
     "cf-md-predefined-set",
+    "cf-md-child-choice-set",
+    "cf-md-object-inheritance-reset",
     "cf-md-additional-indexes-set",
     "cf-md-characteristics-set",
     "cf-md-standard-attributes-set",
@@ -598,11 +602,18 @@ final class ApplyMutationCmd implements Callable<Integer> {
     }
   }
 
-  private record ObjectPatch(JsonObject fields, List<ChildSynonym> synonyms) {
+  private record ObjectPatch(JsonObject fields, List<ChildSynonym> synonyms, List<ChildFields> children) {
   }
 
   private record ChildSynonym(String kind, String name, String synonym) {
   }
+
+  private record ChildFields(String kind, String name, String tabularSection, JsonObject fields) {
+  }
+
+  private static final java.util.Set<String> CHILD_PATCH_FIELDS = java.util.Set.of(
+    "synonym", "comment", "type", "toolTip", "fillChecking", "indexing", "fullTextSearch", "dataHistory", "use",
+    "quickChoice", "createOnInput", "choiceHistoryOnInput", "choiceForm");
 
   /** Поля и синонимы накладываются на состояние файла в сеансе, после правок структуры. */
   private static void applyObjectPatch(CliParams p) throws IOException, JAXBException {
@@ -624,16 +635,31 @@ final class ApplyMutationCmd implements Callable<Integer> {
           .contains(edit.kind())) {
         throw new IllegalArgumentException("Некорректная правка синонима.");
       }
-      var children = json.getAsJsonArray(edit.kind());
-      var target = children == null ? null : children.asList().stream()
-        .map(JsonElement::getAsJsonObject)
-        .filter(child -> edit.name().equals(child.get("name").getAsString())).findFirst().orElse(null);
-      if (target == null) {
-        throw new IllegalArgumentException("Не найден элемент для изменения синонима: " + edit.name());
+      childByName(json, edit.kind(), edit.name()).addProperty("synonym", edit.synonym());
+    }
+    if (patch.children() != null) {
+      for (ChildFields edit : patch.children()) {
+        if (edit == null || edit.kind() == null || edit.name() == null || edit.fields() == null
+          || !java.util.Set.of("attributes", "dimensions", "resources", "addressingAttributes").contains(edit.kind())
+          || edit.tabularSection() != null && !edit.kind().equals("attributes")
+          || !CHILD_PATCH_FIELDS.containsAll(edit.fields().keySet())) {
+          throw new IllegalArgumentException("Некорректная правка свойств реквизита.");
+        }
+        ChildChoiceProperties.ensureEditable(file, edit.kind(), edit.name(), edit.tabularSection());
+        JsonObject owner = edit.tabularSection() == null ? json : childByName(json, "tabularSections", edit.tabularSection());
+        JsonObject child = childByName(owner, edit.kind(), edit.name());
+        edit.fields().entrySet().forEach(entry -> child.add(entry.getKey(), entry.getValue()));
       }
-      target.addProperty("synonym", edit.synonym());
     }
     writeObject(p, gson.fromJson(json, MdObjectPropertiesDto.class));
+  }
+
+  private static JsonObject childByName(JsonObject owner, String kind, String name) {
+    var children = owner.getAsJsonArray(kind);
+    return (children == null ? java.util.stream.Stream.<JsonObject>empty()
+      : children.asList().stream().map(JsonElement::getAsJsonObject))
+      .filter(child -> name.equals(child.get("name").getAsString())).findFirst()
+      .orElseThrow(() -> new IllegalArgumentException("Элемент состава не найден: " + name));
   }
 
   private static void mergeFields(JsonObject current, JsonObject edits) {
@@ -797,6 +823,18 @@ final class ApplyMutationCmd implements Callable<Integer> {
         } else {
           SubsystemCommandInterfaceFile.writeVisibility(visibilityOwner, p.version(), entries);
         }
+        return "OK";
+      }
+      case "cf-md-object-inheritance-reset": {
+        Path file = p.reqPath(p.objectXml, "objectXml");
+        var type = new com.google.gson.reflect.TypeToken<java.util.Map<String, String>>() { }.getType();
+        java.util.Map<String, String> resets = new Gson().fromJson(p.req(p.payloadJson, "payloadJson"), type);
+        ObjectPropertyInheritance.reset(file, EdtLayout.isObjectFile(file) ? null : p.version(), resets);
+        return "OK";
+      }
+      case "cf-md-child-choice-set": {
+        ChildChoiceProperties.write(p.reqPath(p.objectXml, "objectXml"), p.req(p.kind, "kind"),
+          p.req(p.name, "name"), p.tabularSection, parsePayload(p, ChildChoiceProperties.Data.class));
         return "OK";
       }
       case "cf-md-standard-attributes-set": {

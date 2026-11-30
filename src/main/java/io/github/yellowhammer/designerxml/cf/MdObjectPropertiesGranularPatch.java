@@ -99,14 +99,14 @@ public final class MdObjectPropertiesGranularPatch {
     }
     List<XmlGranularPatch.Replacement> reps = new ArrayList<>();
     // Изменённые свойства заимствованных узлов: объект под пустым ключом, подчинённые под своим
-    Map<String, Set<String>> extended = new LinkedHashMap<>();
+    Map<MdObjectPropertiesLeafDiff.GranularPatchChange, Set<String>> extended = new LinkedHashMap<>();
     try {
       AdoptedStates.Frame root = AdoptedStates.scan(xmlUtf8.getBytes(StandardCharsets.UTF_8));
+      Map<String, MdObjectPropertiesLeafDiff.GranularPatchChange> nodes = new LinkedHashMap<>();
       for (MdObjectPropertiesLeafDiff.GranularPatchChange ch : changes) {
-        String nodeKey = ch.isNamedChildObject()
-          ? ch.namedChildContainerLocal() + ":" + ch.namedChildObjectInternalName()
-          : "";
-        AdoptedStates.Frame frame = ch.isNamedChildObject() ? root.children.get(nodeKey) : root;
+        String childKey = ch.namedChildContainerLocal() + ":" + ch.namedChildObjectInternalName();
+        AdoptedStates.Frame parent = ch.tabularSection() == null ? root : root.children.get("TabularSection:" + ch.tabularSection());
+        AdoptedStates.Frame frame = ch.isNamedChildObject() && parent != null ? parent.children.get(childKey) : parent;
         if (frame != null && frame.adopted()) {
           if (ch.mdElementLocalName().equals("Type")) {
             throw new IllegalArgumentException(
@@ -121,22 +121,13 @@ public final class MdObjectPropertiesGranularPatch {
               "Свойство " + ch.mdElementLocalName() + " заимствованного узла принадлежит расширяемой конфигурации.");
           }
           if (AdoptedStates.recorded(ch.mdElementLocalName())) {
-            extended.computeIfAbsent(nodeKey, key -> new LinkedHashSet<>()).add(ch.mdElementLocalName());
+            String key = ch.isNamedChildObject() ? ch.tabularSection() + ":" + childKey : "";
+            var first = nodes.computeIfAbsent(key, ignored -> ch);
+            extended.computeIfAbsent(first, ignored -> new LinkedHashSet<>()).add(ch.mdElementLocalName());
           }
         }
         fillValueReplacement(xmlUtf8, containerLocal, ch).ifPresent(reps::add);
-        MdObjectXmlRegions.Region reg;
-        if (ch.isNamedChildObject()) {
-          reg = MdObjectXmlRegions.findDirectChildOfNamedChildObjectPropertiesRegion(
-            xmlUtf8,
-            containerLocal,
-            ch.namedChildContainerLocal(),
-            ch.namedChildObjectInternalName(),
-            ch.mdElementLocalName());
-        } else {
-          reg = MdObjectXmlRegions.findDirectChildOfPropertiesRegion(
-            xmlUtf8, containerLocal, ch.mdElementLocalName());
-        }
+        MdObjectXmlRegions.Region reg = propertyRegion(xmlUtf8, containerLocal, ch, ch.mdElementLocalName());
         if (!reg.isValid()) {
           MdObjectXmlRegions.Region propertiesRegion = propertiesRegion(xmlUtf8, containerLocal, ch);
           if (!propertiesRegion.isValid()) {
@@ -159,16 +150,15 @@ public final class MdObjectPropertiesGranularPatch {
           XmlGranularPatch.dropRedundantNamespaces(xmlUtf8, element));
         reps.add(new XmlGranularPatch.Replacement(reg.start(), reg.end(), replacement));
       }
-      for (Map.Entry<String, Set<String>> entry : extended.entrySet()) {
-        String key = entry.getKey();
-        MdObjectXmlRegions.Region node = key.isEmpty()
-          ? MdObjectXmlRegions.findObjectRegion(xmlUtf8, containerLocal)
-          : MdObjectXmlRegions.findNamedChildObjectRegion(
-            xmlUtf8, containerLocal, key.substring(0, key.indexOf(':')), key.substring(key.indexOf(':') + 1));
+      for (var entry : extended.entrySet()) {
+        var change = entry.getKey();
+        MdObjectXmlRegions.Region node = change.isNamedChildObject()
+          ? namedChildRegion(xmlUtf8, containerLocal, change, null)
+          : MdObjectXmlRegions.findObjectRegion(xmlUtf8, containerLocal);
         if (!node.isValid()) {
           return Optional.empty();
         }
-        String nodeLocal = key.isEmpty() ? containerLocal : key.substring(0, key.indexOf(':'));
+        String nodeLocal = change.isNamedChildObject() ? change.namedChildContainerLocal() : containerLocal;
         reps.add(AdoptedStatesPatch.extended(xmlUtf8, node, nodeLocal, entry.getValue()));
       }
     } catch (XMLStreamException e) {
@@ -209,31 +199,12 @@ public final class MdObjectPropertiesGranularPatch {
     }
     try {
       for (MdObjectPropertiesLeafDiff.GranularPatchChange ch : changes) {
-        MdObjectXmlRegions.Region reg;
-        if (ch.isNamedChildObject()) {
-          reg = MdObjectXmlRegions.findDirectChildOfNamedChildObjectPropertiesRegion(
-            xmlUtf8,
-            containerLocal,
-            ch.namedChildContainerLocal(),
-            ch.namedChildObjectInternalName(),
-            ch.mdElementLocalName());
-          if (!reg.isValid()) {
-            return Optional.of("не найден узел "
-              + ch.namedChildContainerLocal()
-              + "/Properties/"
-              + ch.mdElementLocalName()
-              + " для объекта "
-              + ch.namedChildObjectInternalName());
-          }
-        } else {
-          reg = MdObjectXmlRegions.findDirectChildOfPropertiesRegion(
-            xmlUtf8, containerLocal, ch.mdElementLocalName());
-          if (!reg.isValid()) {
-            return Optional.of("не найден узел "
-              + containerLocal
-              + "/Properties/"
-              + ch.mdElementLocalName());
-          }
+        MdObjectXmlRegions.Region reg = propertyRegion(xmlUtf8, containerLocal, ch, ch.mdElementLocalName());
+        if (!reg.isValid()) {
+          String owner = ch.isNamedChildObject()
+            ? ch.namedChildContainerLocal() + " «" + ch.namedChildObjectInternalName() + "»"
+            : containerLocal;
+          return Optional.of("не найден узел " + owner + "/Properties/" + ch.mdElementLocalName());
         }
       }
     } catch (XMLStreamException e) {
@@ -324,8 +295,7 @@ public final class MdObjectPropertiesGranularPatch {
     if (ch.type() == null || !ch.isNamedChildObject()) {
       return Optional.empty();
     }
-    MdObjectXmlRegions.Region reg = MdObjectXmlRegions.findDirectChildOfNamedChildObjectPropertiesRegion(
-      xmlUtf8, containerLocal, ch.namedChildContainerLocal(), ch.namedChildObjectInternalName(), FILL_VALUE);
+    MdObjectXmlRegions.Region reg = propertyRegion(xmlUtf8, containerLocal, ch, FILL_VALUE);
     if (!reg.isValid()) {
       return Optional.empty();
     }
@@ -356,6 +326,50 @@ public final class MdObjectPropertiesGranularPatch {
   }
 
   /** Границы {@code Properties} узла, которому принадлежит правка. */
+  private static MdObjectXmlRegions.Region propertyRegion(
+    String xml, String container, MdObjectPropertiesLeafDiff.GranularPatchChange change, String property
+  ) throws XMLStreamException {
+    return change.isNamedChildObject() ? namedChildRegion(xml, container, change, property)
+      : MdObjectXmlRegions.findDirectChildOfPropertiesRegion(xml, container, property);
+  }
+
+  private static MdObjectXmlRegions.Region namedChildRegion(
+    String xml, String container, MdObjectPropertiesLeafDiff.GranularPatchChange change, String property
+  ) throws XMLStreamException {
+    if (change.tabularSection() == null) {
+      return property == null
+        ? MdObjectXmlRegions.findNamedChildObjectRegion(xml, container, change.namedChildContainerLocal(),
+          change.namedChildObjectInternalName())
+        : MdObjectXmlRegions.findDirectChildOfNamedChildObjectPropertiesRegion(xml, container,
+          change.namedChildContainerLocal(), change.namedChildObjectInternalName(), property);
+    }
+    try {
+      var root = XmlTextRegions.parse(xml);
+      var object = root.child(container);
+      var section = object == null ? null : namedChild(object, "TabularSection", change.tabularSection());
+      var node = section == null ? null : namedChild(section, "Attribute", change.namedChildObjectInternalName());
+      var props = node == null ? null : node.child("Properties");
+      var element = property == null ? node : props == null ? null : props.child(property);
+      return element == null ? new MdObjectXmlRegions.Region(-1, -1)
+        : new MdObjectXmlRegions.Region(element.start, element.end);
+    } catch (java.io.IOException e) {
+      throw new XMLStreamException(e);
+    }
+  }
+
+  private static XmlTextRegions.Element namedChild(XmlTextRegions.Element node, String tag, String name) {
+    var list = node.child("ChildObjects");
+    if (list != null) {
+      for (var child : list.children(tag)) {
+        var properties = child.child("Properties");
+        if (properties != null && name.equals(properties.value("Name"))) {
+          return child;
+        }
+      }
+    }
+    return null;
+  }
+
   private static MdObjectXmlRegions.Region propertiesRegion(
     String xmlUtf8,
     String containerLocal,
@@ -363,8 +377,7 @@ public final class MdObjectPropertiesGranularPatch {
     if (!ch.isNamedChildObject()) {
       return MdObjectXmlRegions.findPropertiesRegion(xmlUtf8, containerLocal);
     }
-    MdObjectXmlRegions.Region child = MdObjectXmlRegions.findNamedChildObjectRegion(
-      xmlUtf8, containerLocal, ch.namedChildContainerLocal(), ch.namedChildObjectInternalName());
+    MdObjectXmlRegions.Region child = namedChildRegion(xmlUtf8, containerLocal, ch, null);
     if (!child.isValid()) {
       return child;
     }

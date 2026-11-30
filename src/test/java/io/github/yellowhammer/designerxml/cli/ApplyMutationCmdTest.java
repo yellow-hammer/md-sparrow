@@ -22,6 +22,7 @@
 package io.github.yellowhammer.designerxml.cli;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.cf.ChildChoiceProperties;
 import org.junit.jupiter.api.Test;
 import picocli.CommandLine;
 
@@ -31,6 +32,9 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,6 +45,134 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ApplyMutationCmdTest {
 
   private static final String CYRILLIC_NAME = "КириллическийРеквизитИзJson";
+
+  @Test
+  void adoptedObjectReadsMainPropertiesAndResetsOnlyTheOverrideInBothFormats() throws Exception {
+    for (boolean edt : new boolean[] {false, true}) {
+      String name = "_ДемоРеализацияТоваров";
+      String relative = "Documents/" + name + (edt ? "/" + name + ".mdo" : ".xml");
+      Path fixture = Path.of(edt ? "fixtures/ssl31-edt/ssl31._ДемоРасширение/src"
+        : "fixtures/ssl31/src/cfe/_ДемоРасширение").resolve(relative);
+      Path file = Files.copy(fixture, Files.createTempDirectory("adopted-reset-").resolve(fixture.getFileName()));
+      Path configuration = Path.of(edt ? "fixtures/ssl31-edt/ssl31/src/Configuration/Configuration.mdo"
+        : "fixtures/ssl31/src/cf/Configuration.xml");
+      var gson = new com.google.gson.Gson();
+      var params = new com.google.gson.JsonObject();
+      params.addProperty("op", "cf-md-object-set");
+      params.addProperty("objectXml", file.toString());
+      params.addProperty("schemaVersion", "V2_20");
+      params.addProperty("payloadJson", gson.toJson(java.util.Map.of(
+        "kind", "document", "internalName", name, "synonym", "Изменённый синоним", "comment", "Свой комментарий")));
+      var cli = new CommandLine(new DesignerXmlCli());
+      assertThat(cli.execute("apply-mutation", "--params", writeParams(gson.toJson(params)).toString())).isZero();
+
+      params.addProperty("configurationXml", configuration.toString());
+      params.addProperty("op", "cf-md-object-inheritance-get");
+      var output = new ByteArrayOutputStream();
+      PrintStream previous = System.out;
+      try {
+        System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));
+        assertThat(cli.execute("read-json", "--params", writeParams(gson.toJson(params)).toString())).isZero();
+      } finally {
+        System.setOut(previous);
+      }
+      var model = gson.fromJson(output.toString(StandardCharsets.UTF_8), com.google.gson.JsonObject.class);
+      assertThat(model.getAsJsonObject("base").get("internalName").getAsString()).isEqualTo(name);
+      assertThat(model.getAsJsonObject("base").get("synonym").getAsString()).isNotEqualTo("Изменённый синоним");
+      String snapshot = model.getAsJsonObject("resettable").get("synonym").getAsString();
+
+      params.addProperty("op", "cf-md-object-inheritance-reset");
+      params.addProperty("payloadJson", gson.toJson(java.util.Map.of("synonym", snapshot)));
+      assertThat(cli.execute("apply-mutation", "--params", writeParams(gson.toJson(params)).toString())).isZero();
+      assertThat(Files.readString(file)).contains("Свой комментарий").doesNotContain("Изменённый синоним");
+      assertThat(cli.execute("apply-mutation", "--params", writeParams(gson.toJson(params)).toString())).isNotZero();
+    }
+  }
+
+  @Test
+  void childChoiceReadAndWriteKeepBooleanAndLinkInBothFormats() throws Exception {
+    for (boolean edt : new boolean[] {false, true}) {
+      String name = "_ДемоНоменклатура";
+      Path source = Path.of(edt ? "fixtures/ssl31-edt/ssl31/src/Catalogs/" + name + "/" + name + ".mdo"
+        : "fixtures/ssl31/src/cf/Catalogs/" + name + ".xml");
+      Path file = Files.copy(source, Files.createTempDirectory("child-choice-").resolve(source.getFileName()));
+      var gson = new com.google.gson.Gson();
+      var params = new com.google.gson.JsonObject();
+      params.addProperty("op", "cf-md-child-choice-get");
+      params.addProperty("objectXml", file.toString());
+      params.addProperty("schemaVersion", "V2_20");
+      params.addProperty("kind", "attributes");
+      params.addProperty("name", "ВидНоменклатуры");
+      var cli = new CommandLine(new DesignerXmlCli());
+      var output = new ByteArrayOutputStream();
+      PrintStream previous = System.out;
+      try {
+        System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));
+        assertThat(cli.execute("read-json", "--params", writeParams(gson.toJson(params)).toString())).isZero();
+      } finally {
+        System.setOut(previous);
+      }
+      var model = gson.fromJson(output.toString(StandardCharsets.UTF_8), com.google.gson.JsonObject.class);
+      var parameters = model.getAsJsonArray("parameters");
+      var parameter = parameters.get(0).getAsJsonObject();
+      assertThat(parameter.get("name").getAsString()).isEqualTo("Отбор.Предопределенный");
+      var value = parameter.getAsJsonObject("value");
+      assertThat(value.get("kind").getAsString()).isEqualTo("boolean");
+      assertThat(value.get("text").getAsString()).isEqualTo("false");
+      String before = Files.readString(file);
+      value.addProperty("text", "true");
+      model.getAsJsonArray("links").get(0).getAsJsonObject().addProperty("name", "Отбор.Склад");
+      params.addProperty("op", "cf-md-child-choice-set");
+      params.addProperty("payloadJson", gson.toJson(model));
+      assertThat(cli.execute("apply-mutation", "--params", writeParams(gson.toJson(params)).toString())).isZero();
+      assertThat(Files.readString(file)).contains("Отбор.Склад", "Отбор.ПометкаУдаления");
+      assertThat(Files.readString(file)).doesNotContain("Отбор.НаОсновномСкладе");
+      assertThat(Files.readString(file)).isNotEqualTo(before);
+      assertThat(cli.execute("apply-mutation", "--params", writeParams(gson.toJson(params)).toString())).isNotZero();
+    }
+  }
+
+  @Test
+  void childChoiceAndFillingWriteInOneBatchWithOtherChildProperties() throws Exception {
+    for (boolean edt : new boolean[] {false, true}) {
+      String name = "Встреча";
+      Path source = Path.of(edt ? "fixtures/ssl31-edt/ssl31/src/Documents/" + name + "/" + name + ".mdo"
+        : "fixtures/ssl31/src/cf/Documents/" + name + ".xml");
+      Path file = Files.copy(source, Files.createTempDirectory("child-filling-").resolve(source.getFileName()));
+      var initial = ChildChoiceProperties.read(file, "attributes", "Автор", null);
+      assertThat(initial.fillValue().kind()).isEqualTo("reference");
+      assertThat(initial.fillFromData()).isFalse();
+      var reference = new ChildChoiceProperties.Value("reference", "Catalog.Пользователи.EmptyRef", List.of());
+      var flag = new ChildChoiceProperties.Value("boolean", "false", List.of());
+      var array = new ChildChoiceProperties.Value("array", "", List.of(reference, flag));
+      var parameters = new ArrayList<>(initial.parameters());
+      parameters.add(new ChildChoiceProperties.Parameter(-1, "Отбор.Пользователи", array));
+      var links = List.of(new ChildChoiceProperties.Link("Отбор.Автор", "Document.Встреча.Attribute.Автор", "DontChange"));
+      var cleared = new ChildChoiceProperties.Value("undefined", "", List.of());
+      var next = new ChildChoiceProperties.Data(initial.generation(), parameters, links, false, cleared, true);
+      String before = Files.readString(file);
+      var scalar = Map.of("fields", Map.of(), "synonyms", List.of(), "children", List.of(
+        Map.of("kind", "attributes", "name", "Автор", "fields", Map.of("comment", "Новый комментарий")),
+        Map.of("kind", "attributes", "name", "Контакт", "tabularSection", "Участники",
+          "fields", Map.of("comment", "Контакт участника"))));
+      var gson = new com.google.gson.Gson();
+      var batch = Map.of("op", "batch", "operations", List.of(
+        Map.of("op", "cf-md-child-choice-set", "objectXml", file.toString(), "schemaVersion", "V2_20",
+          "kind", "attributes", "name", "Автор", "payloadJson", gson.toJson(next)),
+        Map.of("op", "cf-md-object-patch", "objectXml", file.toString(), "schemaVersion", "V2_20",
+          "payloadJson", gson.toJson(scalar))));
+      var cli = new CommandLine(new DesignerXmlCli());
+      assertThat(cli.execute("apply-mutation", "--params", writeParams(gson.toJson(batch)).toString())).isZero();
+      var written = ChildChoiceProperties.read(file, "attributes", "Автор", null);
+      assertThat(written.parameters()).last().extracting(ChildChoiceProperties.Parameter::value).isEqualTo(array);
+      assertThat(written.links()).isEqualTo(links);
+      assertThat(written.fillValue()).isEqualTo(cleared);
+      assertThat(written.fillFromData()).isTrue();
+      assertThat(Files.readString(file)).contains("Новый комментарий", "Контакт участника", edt ? "    <name>Важность</name>"
+        : "\t\t\t\t\t<Name>Важность</Name>");
+      assertThat(Files.readString(file).lines().count() - before.lines().count()).isLessThan(40);
+    }
+  }
 
   @Test
   void addAttribute_viaParamsFile_keepsCyrillicName() throws Exception {
