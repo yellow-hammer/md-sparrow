@@ -30,6 +30,11 @@ import io.github.yellowhammer.designerxml.cf.ChildContentFile;
 import io.github.yellowhammer.designerxml.cf.MetaDataObjectHeadReader;
 import io.github.yellowhammer.designerxml.cf.ObjectBelongingReader;
 import io.github.yellowhammer.designerxml.cf.ExchangePlanContentFile;
+import io.github.yellowhammer.designerxml.cf.PredefinedData;
+import io.github.yellowhammer.designerxml.cf.AdditionalIndexes;
+import io.github.yellowhammer.designerxml.cf.ObjectCharacteristics;
+import io.github.yellowhammer.designerxml.cf.StandardAttributeProperties;
+import io.github.yellowhammer.designerxml.cf.ObjectComposition;
 import io.github.yellowhammer.designerxml.cf.SubsystemCommandInterfaceFile;
 import io.github.yellowhammer.designerxml.cf.DcsRead;
 import io.github.yellowhammer.designerxml.cf.DcsSettingsRead;
@@ -173,6 +178,12 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-role-rights-get",
     "cf-object-rights-get",
     "cf-md-exchange-plan-content-get",
+    "cf-md-predefined-get",
+    "cf-md-additional-indexes-get",
+    "cf-md-characteristics-get",
+    "cf-md-standard-attributes-get",
+    "cf-md-characteristics-options",
+    "cf-object-composition-get",
     "cf-md-subsystem-command-interface-get",
     "external-artifact-properties-get",
     "cf-form-content-get",
@@ -480,6 +491,32 @@ final class ReadJsonCmd implements Callable<Integer> {
           model.put("contentCommands", java.util.List.of());
         }
         return gson.toJson(model);
+      }
+      case "cf-object-composition-get": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(ObjectComposition.read(object, EdtLayout.isObjectFile(object) ? null : p.version(),
+          p.req(p.tag, "tag")));
+      }
+      case "cf-md-standard-attributes-get": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(StandardAttributeProperties.read(object, EdtLayout.isObjectFile(object) ? null : p.version()));
+      }
+      case "cf-md-characteristics-get": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(ObjectCharacteristics.readForEditor(object,
+          EdtLayout.isObjectFile(object) || p.schemaVersion == null || p.schemaVersion.isBlank() ? null : p.version()));
+      }
+      case "cf-md-characteristics-options": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(ObjectCharacteristics.options(object, EdtLayout.isObjectFile(object) ? null : p.version(),
+          p.name, "fields".equals(p.variant)));
+      }
+      case "cf-md-additional-indexes-get": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(AdditionalIndexes.read(object, EdtLayout.isObjectFile(object) ? null : p.version()));
+      }
+      case "cf-md-predefined-get": {
+        return gson.toJson(PredefinedData.read(p.reqPath(p.objectXml, "objectXml")));
       }
       case "cf-md-exchange-plan-content-get": {
         java.nio.file.Path plan = p.reqPath(p.objectXml, "objectXml");

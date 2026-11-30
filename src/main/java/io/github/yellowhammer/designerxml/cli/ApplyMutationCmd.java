@@ -23,6 +23,8 @@ package io.github.yellowhammer.designerxml.cli;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
 import io.github.yellowhammer.bsl.BspVersions;
 import io.github.yellowhammer.designerxml.Cancellation;
@@ -36,6 +38,11 @@ import io.github.yellowhammer.designerxml.cf.MetaDataObjectHeadReader;
 import io.github.yellowhammer.designerxml.cf.EmptyCfScaffold;
 import io.github.yellowhammer.designerxml.cf.CfeBorrow;
 import io.github.yellowhammer.designerxml.cf.ExchangePlanContentFile;
+import io.github.yellowhammer.designerxml.cf.PredefinedData;
+import io.github.yellowhammer.designerxml.cf.AdditionalIndexes;
+import io.github.yellowhammer.designerxml.cf.ObjectCharacteristics;
+import io.github.yellowhammer.designerxml.cf.StandardAttributeProperties;
+import io.github.yellowhammer.designerxml.cf.ObjectComposition;
 import io.github.yellowhammer.designerxml.cf.FormScaffold;
 import io.github.yellowhammer.designerxml.cf.SupportRules;
 import io.github.yellowhammer.designerxml.cf.DcsEdit;
@@ -91,6 +98,7 @@ import io.github.yellowhammer.edt.EdtObjectWriter;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Callable;
 
 /**
@@ -232,6 +240,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
   /** Правки, которые умеем и вне состава объекта. */
   private static final java.util.Set<String> EDT_WRITES = java.util.Set.of(
     "cf-md-object-set",
+    "cf-md-object-patch",
     "cf-configuration-properties-set",
     "configuration-version-set",
     "cf-role-rights-set",
@@ -240,6 +249,10 @@ final class ApplyMutationCmd implements Callable<Integer> {
     "cf-md-object-delete",
     "cf-md-object-duplicate",
     "cf-md-exchange-plan-content-set",
+    "cf-md-predefined-set",
+    "cf-md-additional-indexes-set",
+    "cf-md-characteristics-set",
+    "cf-md-standard-attributes-set",
     "cf-md-subsystem-command-visibility-set",
     "cf-md-subsystem-command-placement-set",
     "cf-md-subsystem-command-order-set",
@@ -575,6 +588,66 @@ final class ApplyMutationCmd implements Callable<Integer> {
     }
   }
 
+  private static void writeObject(CliParams p, MdObjectPropertiesDto dto) throws IOException, JAXBException {
+    Path file = p.reqPath(p.objectXml, "objectXml");
+    if (EdtLayout.isObjectFile(file)) {
+      EdtObjectWriter.writeDto(file, dto, EdtModel.bundled());
+    } else {
+      MdObjectPropertiesEdit.writeDto(
+        file, p.version(), dto, EdtExtensionFeatures.byDesignerContainer(EdtModel.bundled(), dto.kind));
+    }
+  }
+
+  private record ObjectPatch(JsonObject fields, List<ChildSynonym> synonyms) {
+  }
+
+  private record ChildSynonym(String kind, String name, String synonym) {
+  }
+
+  /** Поля и синонимы накладываются на состояние файла в сеансе, после правок структуры. */
+  private static void applyObjectPatch(CliParams p) throws IOException, JAXBException {
+    ObjectPatch patch = parsePayload(p, ObjectPatch.class);
+    if (patch == null || patch.fields() == null || patch.synonyms() == null) {
+      throw new IllegalArgumentException("Укажите поля и синонимы для изменения свойств.");
+    }
+    Path file = p.reqPath(p.objectXml, "objectXml");
+    var dto = EdtLayout.isObjectFile(file)
+      ? EdtObjectProperties.readDto(file, EdtModel.bundled())
+      : MdObjectPropertiesEdit.readDto(file, p.version());
+    var gson = new Gson();
+    JsonObject json = gson.toJsonTree(dto).getAsJsonObject();
+    mergeFields(json, patch.fields());
+    for (ChildSynonym edit : patch.synonyms()) {
+      if (edit == null || edit.kind() == null || edit.name() == null || edit.synonym() == null
+        || !java.util.Set.of("attributes", "tabularSections", "enumValues", "dimensions", "resources",
+          "commands", "accountingFlags", "extDimensionAccountingFlags")
+          .contains(edit.kind())) {
+        throw new IllegalArgumentException("Некорректная правка синонима.");
+      }
+      var children = json.getAsJsonArray(edit.kind());
+      var target = children == null ? null : children.asList().stream()
+        .map(JsonElement::getAsJsonObject)
+        .filter(child -> edit.name().equals(child.get("name").getAsString())).findFirst().orElse(null);
+      if (target == null) {
+        throw new IllegalArgumentException("Не найден элемент для изменения синонима: " + edit.name());
+      }
+      target.addProperty("synonym", edit.synonym());
+    }
+    writeObject(p, gson.fromJson(json, MdObjectPropertiesDto.class));
+  }
+
+  private static void mergeFields(JsonObject current, JsonObject edits) {
+    edits.entrySet().forEach(entry -> {
+      JsonElement before = current.get(entry.getKey());
+      JsonElement after = entry.getValue();
+      if (before != null && before.isJsonObject() && after.isJsonObject()) {
+        mergeFields(before.getAsJsonObject(), after.getAsJsonObject());
+      } else {
+        current.add(entry.getKey(), after);
+      }
+    });
+  }
+
   /** Правки прав ролей на объект, payload: {"edits":[{role,right,value}...]}. */
   private static String applyObjectRights(CliParams p) throws IOException {
     ObjectRightsPayload payload = new Gson().fromJson(p.req(p.payloadJson, "payloadJson"), ObjectRightsPayload.class);
@@ -639,6 +712,14 @@ final class ApplyMutationCmd implements Callable<Integer> {
   private static String dispatch(CliParams p) throws IOException, JAXBException {
     // Правила поддержки учитываются, пока вызывающая программа не сказала иначе
     SupportRules.setEnforced(!p.ignoreSupport);
+    // Состав правится в файлах его владельцев, их защиту проверяет ObjectComposition.
+    if ("cf-object-composition-set".equals(p.op)) {
+      Path object = p.reqPath(p.objectXml, "objectXml");
+      var edits = parsePayload(p, ObjectComposition.Edit[].class);
+      ObjectComposition.apply(object, EdtLayout.isObjectFile(object) ? null : p.version(),
+        p.req(p.tag, "tag"), edits == null ? null : java.util.Arrays.asList(edits));
+      return "OK";
+    }
     refuseEdtWrite(p);
     String edt = applyEdtMutation(p);
     if (edt != null) {
@@ -716,6 +797,29 @@ final class ApplyMutationCmd implements Callable<Integer> {
         } else {
           SubsystemCommandInterfaceFile.writeVisibility(visibilityOwner, p.version(), entries);
         }
+        return "OK";
+      }
+      case "cf-md-standard-attributes-set": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        StandardAttributeProperties.write(object, EdtLayout.isObjectFile(object) ? null : p.version(),
+          parsePayload(p, StandardAttributeProperties.Change.class));
+        return "OK";
+      }
+      case "cf-md-characteristics-set": {
+        ObjectCharacteristics.write(p.reqPath(p.objectXml, "objectXml"),
+          parsePayload(p, ObjectCharacteristics.Data.class));
+        return "OK";
+      }
+      case "cf-md-additional-indexes-set": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        AdditionalIndexes.write(object, EdtLayout.isObjectFile(object) ? null : p.version(),
+          parsePayload(p, AdditionalIndexes.Data.class));
+        return "OK";
+      }
+      case "cf-md-predefined-set": {
+        var object = p.reqPath(p.objectXml, "objectXml");
+        PredefinedData.write(object, EdtLayout.isObjectFile(object) ? null : p.version(),
+          parsePayload(p, PredefinedData.Change.class));
         return "OK";
       }
       case "cf-md-exchange-plan-content-set": {
@@ -1238,14 +1342,11 @@ final class ApplyMutationCmd implements Callable<Integer> {
         return "OK";
 
       case "cf-md-object-set": {
-        MdObjectPropertiesDto dto = parsePayload(p, MdObjectPropertiesDto.class);
-        java.nio.file.Path objectFile = p.reqPath(p.objectXml, "objectXml");
-        if (EdtLayout.isObjectFile(objectFile)) {
-          EdtObjectWriter.writeDto(objectFile, dto, EdtModel.bundled());
-        } else {
-          MdObjectPropertiesEdit.writeDto(
-            objectFile, p.version(), dto, EdtExtensionFeatures.byDesignerContainer(EdtModel.bundled(), dto.kind));
-        }
+        writeObject(p, parsePayload(p, MdObjectPropertiesDto.class));
+        return "OK";
+      }
+      case "cf-md-object-patch": {
+        applyObjectPatch(p);
         return "OK";
       }
       case "external-artifact-properties-set": {
