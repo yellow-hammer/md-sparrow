@@ -100,7 +100,7 @@ public final class ObjectRights {
   }
 
   /** Объект в файлах прав и корень его проекта. */
-  private record Target(Path sourceRoot, boolean edt, String object, String kind) {
+  record Target(Path sourceRoot, boolean edt, String object, String kind) {
   }
 
   public static Dto read(Path objectFile) throws IOException {
@@ -277,7 +277,7 @@ public final class ObjectRights {
       .append("</right>").append(eol);
   }
 
-  private static Target target(Path objectFile) throws IOException {
+  static Target target(Path objectFile) throws IOException {
     Path file = objectFile.toAbsolutePath().normalize();
     boolean edt = EdtLayout.isObjectFile(file);
     Path root = edt ? edtSourceRoot(file) : designerRoot(file);
