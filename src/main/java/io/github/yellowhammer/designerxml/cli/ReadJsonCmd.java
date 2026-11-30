@@ -93,6 +93,7 @@ import io.github.yellowhammer.designerxml.cf.ProjectMetadataTreeDto;
 import io.github.yellowhammer.designerxml.cf.ProjectSourceDirs;
 import io.github.yellowhammer.designerxml.cf.StandardCommandLabels;
 import io.github.yellowhammer.designerxml.cf.SubsystemTreeBuilder;
+import io.github.yellowhammer.onescript.OneScriptLibrary;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParentCommand;
@@ -580,6 +581,10 @@ final class ReadJsonCmd implements Callable<Integer> {
           p.reqPath(p.projectRoot, "projectRoot"),
           ProjectSourceDirs.fromNullable(p.cfDir, p.cfeDir, p.epfDir, p.erfDir, p.cfeDirs, p.epfDirs, p.erfDirs));
         return gson.toJson(dto);
+      }
+      case "onescript-library": {
+        return gson.toJson(OneScriptLibrary.read(p.reqPath(p.projectRoot, "projectRoot"),
+          p.oneScriptExcludedDirs == null ? java.util.List.of() : p.oneScriptExcludedDirs));
       }
       case "cf-md-graph": {
         ProjectMetadataGraphDto dto = ProjectMetadataGraphBuilder.build(
