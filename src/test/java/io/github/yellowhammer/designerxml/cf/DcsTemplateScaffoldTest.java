@@ -327,6 +327,77 @@ class DcsTemplateScaffoldTest {
     assertThat(GoldenSnapshots.read(owner)).isEqualTo(bare);
   }
 
+  @Test
+  void переименованиеМакетаСохраняетФайлыИСсылкуОсновнойСхемы() throws Exception {
+    SchemaVersion version = GoldenSnapshots.canonical();
+    Path owner = copy(GoldenSnapshots.format(version).resolve(GoldenSnapshots.CF).resolve(REPORT_XML),
+      workspace.resolve(REPORT_XML));
+    DcsTemplateScaffold.add(owner, version, TEMPLATE_NAME, true);
+    Path descriptor = workspace.resolve(TEMPLATE_DESCRIPTOR);
+    byte[] content = Files.readAllBytes(workspace.resolve(TEMPLATE_CONTENT));
+    String original = Files.readString(descriptor);
+    String newName = "НоваяСхема";
+    assertThat(applyMutation(Map.of("op", "cf-md-template-rename", "objectXml", owner.toString(),
+      "schemaVersion", version.name(), "oldName", TEMPLATE_NAME, "newName", newName))).isZero();
+    assertThat(descriptor).doesNotExist();
+    assertThat(Files.readString(descriptor.resolveSibling(newName + ".xml")))
+      .isEqualTo(original.replace("<Name>" + TEMPLATE_NAME + "</Name>", "<Name>" + newName + "</Name>"));
+    assertThat(Files.readAllBytes(descriptor.resolveSibling(newName).resolve("Ext/Template.xml")))
+      .isEqualTo(content);
+    assertThat(Files.readString(owner)).contains(".Template." + newName + "</MainDataCompositionSchema>");
+  }
+
+  @Test
+  void удалениеМакетаТабличногоДокументаУдаляетОписаниеИСодержимое() throws Exception {
+    Path fixture = io.github.yellowhammer.designerxml.Ssl31SubmodulePaths.projectRoot()
+      .resolve("src/cf/Catalogs");
+    String catalog = "ПроизводственныеКалендари";
+    String template = "ПФ_MXL_ПроизводственныйКалендарь";
+    Path owner = copy(fixture.resolve(catalog + ".xml"), workspace.resolve(catalog + ".xml"));
+    Path relative = Path.of(catalog, "Templates", template);
+    Path descriptor = Path.of(relative + ".xml");
+    Path content = relative.resolve("Ext/Template.xml");
+    copy(fixture.resolve(descriptor), workspace.resolve(descriptor));
+    copy(fixture.resolve(content), workspace.resolve(content));
+
+    assertThat(applyMutation(Map.of("op", "cf-md-template-delete", "objectXml", owner.toString(),
+      "schemaVersion", SchemaVersion.V2_20.name(), "name", template))).isZero();
+    assertThat(workspace.resolve(descriptor)).doesNotExist();
+    assertThat(workspace.resolve(relative)).doesNotExist();
+    assertThat(Files.readString(owner)).doesNotContain("<Template>" + template + "</Template>");
+  }
+
+  @Test
+  void формаПереезжаетЦеликомИСохраняетПодпись() throws Exception {
+    SchemaVersion version = GoldenSnapshots.canonical();
+    Path owner = copy(GoldenSnapshots.format(version).resolve(GoldenSnapshots.CF).resolve(REPORT_XML),
+      workspace.resolve(REPORT_XML));
+    String name = "Карточка";
+    String newName = "КарточкаОтчёта";
+    FormScaffold.addForm(owner, version, name);
+    Path forms = owner.getParent().resolve("Отчет1/Forms");
+    Path original = forms.resolve(name + ".xml");
+    byte[] content = Files.readAllBytes(forms.resolve(name).resolve("Ext/Form.xml"));
+    String descriptor = Files.readString(original);
+
+    FormScaffold.addForm(owner, version, newName);
+    Map<String, String> rename = Map.of("op", "cf-md-form-rename", "objectXml", owner.toString(),
+      "schemaVersion", version.name(), "oldName", name, "newName", newName);
+    String before = Files.readString(owner);
+    assertThat(applyMutation(rename)).isEqualTo(2);
+    assertThat(Files.readString(owner)).isEqualTo(before);
+    assertThat(Files.readString(original)).isEqualTo(descriptor);
+
+    MdObjectChildMutations.deleteForm(owner, version, newName);
+    assertThat(applyMutation(rename)).isZero();
+    assertThat(original).doesNotExist();
+    assertThat(forms.resolve(name)).doesNotExist();
+    assertThat(Files.readString(forms.resolve(newName + ".xml")))
+      .isEqualTo(descriptor.replace("<Name>" + name + "</Name>", "<Name>" + newName + "</Name>"));
+    assertThat(Files.readAllBytes(forms.resolve(newName).resolve("Ext/Form.xml"))).isEqualTo(content);
+    assertThat(Files.readString(owner)).contains("<Form>" + newName + "</Form>");
+  }
+
   /** Запуск канала apply-mutation с параметрами из UTF-8 JSON-файла. */
   private int applyMutation(Map<String, ?> params) throws Exception {
     Path paramsFile = Files.createTempFile(workspace, "params", ".json");

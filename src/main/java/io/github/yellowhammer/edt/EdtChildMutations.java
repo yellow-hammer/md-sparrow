@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -37,6 +38,7 @@ import javax.xml.stream.XMLStreamException;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
+import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 
@@ -189,6 +191,79 @@ public final class EdtChildMutations {
       int end = lineEnd(xml, node.end());
       return new Edit(start, end, "");
     });
+  }
+
+  /** Правит узел формы или макета вместе с каталогом и ссылками в описании владельца. */
+  static void editFileChild(Path owner, String feature, String tag, String folder, String name, String newName)
+      throws IOException {
+    CatalogNameConstraints.check(name);
+    Path content = owner.getParent().resolve(folder).resolve(name);
+    EdtSupportRules.ensureEditable(content);
+    String kind = EdtObjectReader.read(owner).kind();
+    if (newName != null) {
+      CatalogNameConstraints.check(newName);
+      Path target = content.resolveSibling(newName);
+      if (Files.exists(target)) {
+        throw new IllegalArgumentException("Имя уже занято: " + newName);
+      }
+      String xml = Files.readString(owner, StandardCharsets.UTF_8);
+      try {
+        if (EdtObjectRegions.names(xml, EdtObjectRegions.properties(xml, feature)).stream()
+          .anyMatch(existing -> !name.equals(existing) && newName.equalsIgnoreCase(existing))) {
+          throw new IllegalArgumentException("Имя уже занято: " + newName);
+        }
+      } catch (XMLStreamException error) {
+        throw new IOException("Не удалось разобрать файл объекта: " + owner, error);
+      }
+      rename(owner, null, null, feature, name, newName);
+      if (Files.exists(content)) {
+        Files.move(content, target);
+      }
+    } else {
+      delete(owner, null, null, feature, name);
+      if (Files.isDirectory(content)) {
+        try (var files = Files.walk(content)) {
+          for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
+            Files.deleteIfExists(file);
+          }
+        }
+      }
+    }
+    updateFileChildRefs(owner, kind, tag, name, newName);
+  }
+
+  private static void updateFileChildRefs(Path owner, String kind, String tag, String name, String newName)
+      throws IOException {
+    String xml = Files.readString(owner, StandardCharsets.UTF_8);
+    try {
+      Region ownerName = EdtObjectRegions.property(xml, "name");
+      if (!ownerName.found()) {
+        return;
+      }
+      String prefix = kind + "." + EdtObjectRegions.text(xml, ownerName) + "." + tag + ".";
+      EClass ownerClass = EdtModel.bundled().classOf(kind);
+      List<String> properties = "Template".equals(tag)
+        ? List.of("mainDataCompositionSchema", "mainAnalyticsSystemSchema")
+        : ownerClass == null ? List.of() : ownerClass.getEAllStructuralFeatures().stream()
+          .map(EStructuralFeature::getName).filter(property -> property.endsWith("Form")).toList();
+      String updated = xml;
+      for (String property : properties) {
+        Region region = EdtObjectRegions.property(updated, property);
+        if (!region.found() || !(prefix + name).equals(EdtObjectRegions.text(updated, region))) {
+          continue;
+        }
+        updated = newName == null
+          ? updated.substring(0, EdtObjectRegions.lineStart(updated, region.start()))
+            + updated.substring(lineEnd(updated, region.end()))
+          : updated.substring(0, region.start()) + "<" + property + ">" + escape(prefix + newName)
+            + "</" + property + ">" + updated.substring(region.end());
+      }
+      if (!xml.equals(updated)) {
+        Files.writeString(owner, updated, StandardCharsets.UTF_8);
+      }
+    } catch (XMLStreamException error) {
+      throw new IOException("Не удалось разобрать файл объекта: " + owner, error);
+    }
   }
 
   /**

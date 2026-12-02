@@ -206,6 +206,54 @@ class DcsTemplateEdtTest {
     assertThat(Files.readAllBytes(direct)).isEqualTo(Files.readAllBytes(owner));
   }
 
+  @Test
+  void переименованиеМакетаПереноситСодержимоеИМеняетСсылку() throws Exception {
+    Path owner = copyReport(true);
+    Path templates = owner.getParent().resolve("Templates");
+    Path original = templates.resolve(REPORT_TEMPLATE);
+    byte[] content = Files.readAllBytes(original.resolve("Template.dcs"));
+    String newName = "ОсновнаяСхема";
+    assertThat(applyMutation(java.util.Map.of(
+      "op", "cf-md-template-rename", "objectXml", owner.toString(), "oldName", REPORT_TEMPLATE,
+      "newName", newName))).isZero();
+    assertThat(original).doesNotExist();
+    assertThat(Files.readAllBytes(templates.resolve(newName).resolve("Template.dcs"))).isEqualTo(content);
+    assertThat(Files.readString(owner)).contains("<name>" + newName + "</name>")
+      .contains(".Template." + newName + "</mainDataCompositionSchema>");
+
+    assertThat(applyMutation(java.util.Map.of(
+      "op", "cf-md-template-delete", "objectXml", owner.toString(), "name", newName))).isZero();
+    assertThat(templates.resolve(newName)).doesNotExist();
+    assertThat(Files.readString(owner)).doesNotContain("<templates", "mainDataCompositionSchema");
+  }
+
+  @Test
+  void переименованиеФормыОбновляетОсновнуюФормуОбъекта() throws Exception {
+    String catalog = "_ДемоПодразделения";
+    String source = "src/Catalogs/" + catalog + "/";
+    Path sibling = workspace.resolve(catalog);
+    Path owner = copy(edtFixture(source + catalog + ".mdo"), sibling.resolve(catalog + ".mdo"));
+    String name = "ФормаЭлемента";
+    String newName = "КарточкаПодразделения";
+    Path forms = sibling.resolve("Forms");
+    Path content = copy(edtFixture(source + "Forms/" + name + "/Form.form"),
+      forms.resolve(name).resolve("Form.form"));
+
+    assertThat(applyMutation(java.util.Map.of(
+      "op", "cf-md-form-rename", "objectXml", owner.toString(), "oldName", name, "newName", newName))).isZero();
+    assertThat(content).doesNotExist();
+    assertThat(Files.readAllBytes(forms.resolve(newName).resolve("Form.form")))
+      .isEqualTo(Files.readAllBytes(edtFixture(source + "Forms/" + name + "/Form.form")));
+    String renamed = Files.readString(owner);
+    assertThat(renamed).contains("<name>" + newName + "</name>")
+      .contains(".Form." + newName + "</defaultObjectForm>")
+      .contains(".Form.ФормаСписка</defaultListForm>");
+
+    assertThat(applyMutation(java.util.Map.of(
+      "op", "cf-md-form-delete", "objectXml", owner.toString(), "name", newName))).isZero();
+    assertThat(Files.readString(owner)).doesNotContain("<defaultObjectForm>", "<name>" + newName + "</name>");
+  }
+
   /** Запуск канала apply-mutation с параметрами из UTF-8 JSON-файла. */
   private int applyMutation(java.util.Map<String, ?> params) throws Exception {
     Path paramsFile = Files.createTempFile(workspace, "params", ".json");

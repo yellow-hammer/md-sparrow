@@ -58,7 +58,9 @@ public final class CfLayout {
    */
   public static Path objectDirectory(Path objectXml) {
     String fileName = objectXml.getFileName().toString();
-    String stem = fileName.endsWith(".xml") ? fileName.substring(0, fileName.length() - 4) : fileName;
+    int suffix = fileName.length() - ".xml".length();
+    String stem = fileName.regionMatches(true, suffix, ".xml", 0, ".xml".length())
+      ? fileName.substring(0, suffix) : fileName;
     return objectXml.resolveSibling(stem);
   }
 

@@ -29,7 +29,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -319,7 +318,7 @@ public final class EdtObjectScaffold {
     String eol = eol(xml);
     try {
       List<Region> forms = EdtObjectRegions.properties(xml, FORMS);
-      if (EdtObjectRegions.names(xml, forms).contains(formName)) {
+      if (EdtObjectRegions.names(xml, forms).stream().anyMatch(formName::equalsIgnoreCase)) {
         throw new IllegalArgumentException("Форма уже объявлена в описании объекта: " + formName);
       }
       String entry = retargeted(
@@ -346,15 +345,19 @@ public final class EdtObjectScaffold {
    * @throws IOException если файлы не читаются или не пишутся
    */
   public static void deleteForm(Path objectMdo, String formName) throws IOException {
-    EdtChildMutations.delete(objectMdo, null, null, FORMS, formName);
-    Path formDir = objectMdo.getParent().resolve(FORMS_DIRECTORY).resolve(formName);
-    if (Files.isDirectory(formDir)) {
-      try (Stream<Path> files = Files.walk(formDir)) {
-        for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-          Files.delete(file);
-        }
-      }
-    }
+    EdtChildMutations.editFileChild(objectMdo, FORMS, "Form", FORMS_DIRECTORY, formName, null);
+  }
+
+  /**
+   * Переименовывает форму и переносит её каталог.
+   *
+   * @param objectMdo описание объекта-владельца
+   * @param oldName текущее имя формы
+   * @param newName новое имя формы
+   * @throws IOException если файл описания или содержимого недоступен
+   */
+  public static void renameForm(Path objectMdo, String oldName, String newName) throws IOException {
+    EdtChildMutations.editFileChild(objectMdo, FORMS, "Form", FORMS_DIRECTORY, oldName, newName);
   }
 
   /** Каталог исходников проекта: описание конфигурации лежит в его подкаталоге. */

@@ -266,6 +266,9 @@ final class ApplyMutationCmd implements Callable<Integer> {
     "add-md-object",
     "cf-form-add",
     "cf-md-form-delete",
+    "cf-md-form-rename",
+    "cf-md-template-rename",
+    "cf-md-template-delete",
     "cf-form-item-properties-set",
     "cf-form-item-add",
     "cf-form-item-delete",
@@ -426,6 +429,20 @@ final class ApplyMutationCmd implements Callable<Integer> {
       }
       case "cf-md-form-delete" -> {
         EdtObjectScaffold.deleteForm(p.reqPath(p.objectXml, "objectXml"), p.req(p.name, "name"));
+        return "OK";
+      }
+      case "cf-md-form-rename" -> {
+        EdtObjectScaffold.renameForm(
+          p.reqPath(p.objectXml, "objectXml"), p.req(p.oldName, "oldName"), p.req(p.newName, "newName"));
+        return "OK";
+      }
+      case "cf-md-template-rename" -> {
+        EdtDcsTemplates.renameObjectTemplate(
+          p.reqPath(p.objectXml, "objectXml"), p.req(p.oldName, "oldName"), p.req(p.newName, "newName"));
+        return "OK";
+      }
+      case "cf-md-template-delete" -> {
+        EdtDcsTemplates.deleteObjectTemplate(p.reqPath(p.objectXml, "objectXml"), p.req(p.name, "name"));
         return "OK";
       }
       case "cf-md-object-rename" -> {
@@ -1233,6 +1250,17 @@ final class ApplyMutationCmd implements Callable<Integer> {
       case "cf-md-form-delete":
         MdObjectChildMutations.deleteForm(
           p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.name, "name"));
+        return "OK";
+      case "cf-md-form-rename":
+        MdObjectChildMutations.renameForm(
+          p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.oldName, "oldName"), p.req(p.newName, "newName"));
+        return "OK";
+      case "cf-md-template-rename":
+        MdObjectChildMutations.renameTemplate(
+          p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.oldName, "oldName"), p.req(p.newName, "newName"));
+        return "OK";
+      case "cf-md-template-delete":
+        MdObjectChildMutations.deleteTemplate(p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.name, "name"));
         return "OK";
       case "cf-md-accounting-flag-add":
         MdObjectChildMutations.addAccountingFlag(
