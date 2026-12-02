@@ -172,12 +172,25 @@ public final class EdtDcsTemplates {
     deleteObjectTemplate(ownerMdo, name);
   }
 
-  /** Удаляет подчинённый макет любого вида. */
+  /**
+   * Удаляет подчинённый макет любого вида.
+   *
+   * @param ownerMdo описание объекта-владельца
+   * @param name имя макета
+   * @throws IOException если файл описания или содержимого недоступен
+   */
   public static void deleteObjectTemplate(Path ownerMdo, String name) throws IOException {
     EdtChildMutations.editFileChild(ownerMdo, TEMPLATES, "Template", TEMPLATES_DIRECTORY, name, null);
   }
 
-  /** Переименовывает подчинённый макет и переносит его содержимое. */
+  /**
+   * Переименовывает подчинённый макет и переносит его содержимое.
+   *
+   * @param ownerMdo описание объекта-владельца
+   * @param oldName текущее имя макета
+   * @param newName новое имя макета
+   * @throws IOException если файл описания или содержимого недоступен
+   */
   public static void renameObjectTemplate(Path ownerMdo, String oldName, String newName) throws IOException {
     EdtChildMutations.editFileChild(ownerMdo, TEMPLATES, "Template", TEMPLATES_DIRECTORY, oldName, newName);
   }

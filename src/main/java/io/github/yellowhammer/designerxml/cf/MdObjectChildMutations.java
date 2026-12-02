@@ -31,7 +31,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -300,25 +302,59 @@ public final class MdObjectChildMutations {
     deleteRegisterChild(objectXml, version, "ExtDimensionAccountingFlag", "Признак учёта субконто", name);
   }
 
-  /** Удаляет форму объекта вместе с её файлами и ссылками в свойствах владельца. */
+  /**
+   * Удаляет форму объекта вместе с её файлами и ссылками в свойствах владельца.
+   *
+   * @param objectXml XML объекта-владельца
+   * @param version версия формата выгрузки
+   * @param name имя удаляемого узла
+   * @throws IOException если файл описания или содержимого недоступен
+   * @throws JAXBException если описание объекта не соответствует формату выгрузки
+   */
   public static void deleteForm(Path objectXml, SchemaVersion version, String name)
     throws IOException, JAXBException {
     editFileChild(objectXml, version, "Form", "Forms", name, null);
   }
 
-  /** Переименовывает форму, сохраняя её содержимое, UUID и ссылки владельца. */
+  /**
+   * Переименовывает форму, сохраняя её содержимое, UUID и ссылки владельца.
+   *
+   * @param objectXml XML объекта-владельца
+   * @param version версия формата выгрузки
+   * @param oldName текущее имя узла
+   * @param newName новое имя узла
+   * @throws IOException если файл описания или содержимого недоступен
+   * @throws JAXBException если описание объекта не соответствует формату выгрузки
+   */
   public static void renameForm(Path objectXml, SchemaVersion version, String oldName, String newName)
     throws IOException, JAXBException {
     editFileChild(objectXml, version, "Form", "Forms", oldName, newName);
   }
 
-  /** Удаляет макет любого вида вместе с его файлами и ссылками в свойствах владельца. */
+  /**
+   * Удаляет макет любого вида вместе с его файлами и ссылками в свойствах владельца.
+   *
+   * @param objectXml XML объекта-владельца
+   * @param version версия формата выгрузки
+   * @param name имя удаляемого узла
+   * @throws IOException если файл описания или содержимого недоступен
+   * @throws JAXBException если описание объекта не соответствует формату выгрузки
+   */
   public static void deleteTemplate(Path objectXml, SchemaVersion version, String name)
     throws IOException, JAXBException {
     editFileChild(objectXml, version, "Template", "Templates", name, null);
   }
 
-  /** Переименовывает макет, сохраняя его содержимое, UUID и ссылки владельца. */
+  /**
+   * Переименовывает макет, сохраняя его содержимое, UUID и ссылки владельца.
+   *
+   * @param objectXml XML объекта-владельца
+   * @param version версия формата выгрузки
+   * @param oldName текущее имя узла
+   * @param newName новое имя узла
+   * @throws IOException если файл описания или содержимого недоступен
+   * @throws JAXBException если описание объекта не соответствует формату выгрузки
+   */
   public static void renameTemplate(Path objectXml, SchemaVersion version, String oldName, String newName)
     throws IOException, JAXBException {
     editFileChild(objectXml, version, "Template", "Templates", oldName, newName);
@@ -330,7 +366,7 @@ public final class MdObjectChildMutations {
     if (newName != null) {
       CatalogNameConstraints.check(newName);
     }
-    Path directory = owner.toAbsolutePath().normalize().getParent().resolve(stemOf(owner)).resolve(folder);
+    Path directory = CfLayout.objectDirectory(owner.toAbsolutePath().normalize()).resolve(folder);
     Path descriptor = directory.resolve(name + ".xml");
     Path content = directory.resolve(name);
     boolean hasDescriptor = Files.isRegularFile(descriptor);
@@ -343,7 +379,7 @@ public final class MdObjectChildMutations {
       Files.deleteIfExists(descriptor);
       if (Files.isDirectory(content)) {
         try (var walk = Files.walk(content)) {
-          for (Path file : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+          for (Path file : walk.sorted(Comparator.reverseOrder()).toList()) {
             Files.deleteIfExists(file);
           }
         }
@@ -369,7 +405,7 @@ public final class MdObjectChildMutations {
 
     mutateAndWrite(owner, version, (xml, kind) -> editFileChildEntry(xml, kind, tag, name, newName));
     Files.writeString(renamedDescriptor, updatedDescriptor, StandardCharsets.UTF_8,
-      java.nio.file.StandardOpenOption.CREATE_NEW);
+      StandardOpenOption.CREATE_NEW);
     Files.delete(descriptor);
     if (Files.exists(content)) {
       Files.move(content, renamedContent);
@@ -421,10 +457,6 @@ public final class MdObjectChildMutations {
     int open = XmlLines.startTagEnd(xml, node.start());
     int close = xml.lastIndexOf('<', node.end() - 1);
     return xml.substring(0, open + 1) + escapeXml(text) + xml.substring(close);
-  }
-
-  private static String stemOf(Path objectXml) {
-    return objectXml.getFileName().toString().replaceFirst("[.][Xx][Mm][Ll]$", "");
   }
 
   private static void addBooleanChild(

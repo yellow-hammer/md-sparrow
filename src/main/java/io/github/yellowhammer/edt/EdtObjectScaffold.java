@@ -348,7 +348,14 @@ public final class EdtObjectScaffold {
     EdtChildMutations.editFileChild(objectMdo, FORMS, "Form", FORMS_DIRECTORY, formName, null);
   }
 
-  /** Переименовывает форму и переносит её каталог. */
+  /**
+   * Переименовывает форму и переносит её каталог.
+   *
+   * @param objectMdo описание объекта-владельца
+   * @param oldName текущее имя формы
+   * @param newName новое имя формы
+   * @throws IOException если файл описания или содержимого недоступен
+   */
   public static void renameForm(Path objectMdo, String oldName, String newName) throws IOException {
     EdtChildMutations.editFileChild(objectMdo, FORMS, "Form", FORMS_DIRECTORY, oldName, newName);
   }
