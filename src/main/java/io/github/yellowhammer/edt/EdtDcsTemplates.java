@@ -28,10 +28,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
-import java.util.stream.Stream;
 
 import javax.xml.stream.XMLStreamException;
 
@@ -119,7 +117,7 @@ public final class EdtDcsTemplates {
     String eol = eol(xml);
     try {
       List<Region> templates = EdtObjectRegions.properties(xml, TEMPLATES);
-      if (EdtObjectRegions.names(xml, templates).contains(name)) {
+      if (EdtObjectRegions.names(xml, templates).stream().anyMatch(name::equalsIgnoreCase)) {
         throw new IllegalArgumentException("Макет уже объявлен в описании объекта: " + name);
       }
       // Идентификатор выводится из правки и файла: та же правка того же проекта даёт тот же uuid
@@ -171,9 +169,17 @@ public final class EdtDcsTemplates {
     } catch (XMLStreamException error) {
       throw new IOException("Не удалось разобрать файл объекта: " + ownerMdo, error);
     }
-    EdtChildMutations.delete(ownerMdo, null, null, TEMPLATES, name);
-    clearMainSchema(ownerMdo, name);
-    deleteRecursively(ownerMdo.getParent().resolve(TEMPLATES_DIRECTORY).resolve(name));
+    deleteObjectTemplate(ownerMdo, name);
+  }
+
+  /** Удаляет подчинённый макет любого вида. */
+  public static void deleteObjectTemplate(Path ownerMdo, String name) throws IOException {
+    EdtChildMutations.editFileChild(ownerMdo, TEMPLATES, "Template", TEMPLATES_DIRECTORY, name, null);
+  }
+
+  /** Переименовывает подчинённый макет и переносит его содержимое. */
+  public static void renameObjectTemplate(Path ownerMdo, String oldName, String newName) throws IOException {
+    EdtChildMutations.editFileChild(ownerMdo, TEMPLATES, "Template", TEMPLATES_DIRECTORY, oldName, newName);
   }
 
   /** Общий макет: свой {@code .mdo}, содержимое и ссылка в составе конфигурации. */
@@ -242,23 +248,6 @@ public final class EdtDcsTemplates {
     return xml.substring(0, at) + INDENT + element + eol + xml.substring(at);
   }
 
-  /** Свойство основной схемы, указывавшее на удалённый макет, уходит целой строкой. */
-  private static void clearMainSchema(Path ownerMdo, String name) throws IOException {
-    String xml = Files.readString(ownerMdo, StandardCharsets.UTF_8);
-    Region main;
-    try {
-      main = EdtObjectRegions.property(xml, MAIN_SCHEMA);
-    } catch (XMLStreamException error) {
-      throw new IOException("Не удалось разобрать файл объекта: " + ownerMdo, error);
-    }
-    if (!main.found() || !EdtObjectRegions.text(xml, main).endsWith(".Template." + name)) {
-      return;
-    }
-    int start = EdtObjectRegions.lineStart(xml, main.start());
-    Files.writeString(ownerMdo, xml.substring(0, start) + xml.substring(lineEnd(xml, main.end())),
-      StandardCharsets.UTF_8);
-  }
-
   /** Имя объекта из свойства {@code name}: ссылка основной схемы строится по нему. */
   private static String objectName(String xml) throws XMLStreamException {
     Region name = EdtObjectRegions.property(xml, "name");
@@ -292,17 +281,6 @@ public final class EdtDcsTemplates {
       order.add(feature.getName());
     }
     return order;
-  }
-
-  private static void deleteRecursively(Path directory) throws IOException {
-    if (!Files.isDirectory(directory)) {
-      return;
-    }
-    try (Stream<Path> files = Files.walk(directory)) {
-      for (Path file : files.sorted(Comparator.reverseOrder()).toList()) {
-        Files.delete(file);
-      }
-    }
   }
 
   private static int lineEnd(String xml, int end) {

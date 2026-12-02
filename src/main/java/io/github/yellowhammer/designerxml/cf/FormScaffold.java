@@ -110,16 +110,13 @@ public final class FormScaffold {
     SupportRules.ensureEditable(objectXml);
     CatalogNameConstraints.check(formName);
     Path descriptor = formDescriptorPath(objectXml, formName);
-    if (Files.exists(descriptor)) {
+    if (Files.exists(descriptor) || Files.exists(formsDir(objectXml).resolve(formName))) {
       throw new IllegalArgumentException("Форма уже существует: " + formName);
     }
     String objectText = Files.readString(objectXml, StandardCharsets.UTF_8);
-    if (objectText.contains("<Form>" + formName + "</Form>")) {
-      throw new IllegalArgumentException("Форма уже объявлена в составе: " + formName);
-    }
-
     String ownerKind = ownerKind(objectText);
     ChildObjectKinds.ensureAllowed(version, ownerKind, FORM);
+    ChildNodeNames.ensureFree(objectText, ownerKind, FORM, formName, null, "Форма");
 
     // Эталон снят на русской конфигурации: подпись уезжает в язык той, к которой относится форма
     String descriptorXml = LocalStringElement.retarget(

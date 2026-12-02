@@ -300,50 +300,127 @@ public final class MdObjectChildMutations {
     deleteRegisterChild(objectXml, version, "ExtDimensionAccountingFlag", "Признак учёта субконто", name);
   }
 
-  /**
-   * Удаляет форму объекта: запись в ChildObjects, файл описания и каталог
-   * содержимого. Ссылки на форму в основных и вспомогательных слотах
-   * очищаются, чтобы объект не указывал на несуществующую форму.
-   */
-  public static void deleteForm(Path objectXml, SchemaVersion version, String formName)
+  /** Удаляет форму объекта вместе с её файлами и ссылками в свойствах владельца. */
+  public static void deleteForm(Path objectXml, SchemaVersion version, String name)
     throws IOException, JAXBException {
-    ensureNotBlank(formName, "Введите имя формы.");
-    // У формы своё правило поддержки: разрешение на объект её не открывает
-    Path formDescriptor = objectXml.toAbsolutePath().normalize().getParent()
-      .resolve(stemOf(objectXml))
-      .resolve("Forms")
-      .resolve(formName + ".xml");
-    if (Files.isRegularFile(formDescriptor)) {
-      SupportRules.ensureEditable(formDescriptor);
+    editFileChild(objectXml, version, "Form", "Forms", name, null);
+  }
+
+  /** Переименовывает форму, сохраняя её содержимое, UUID и ссылки владельца. */
+  public static void renameForm(Path objectXml, SchemaVersion version, String oldName, String newName)
+    throws IOException, JAXBException {
+    editFileChild(objectXml, version, "Form", "Forms", oldName, newName);
+  }
+
+  /** Удаляет макет любого вида вместе с его файлами и ссылками в свойствах владельца. */
+  public static void deleteTemplate(Path objectXml, SchemaVersion version, String name)
+    throws IOException, JAXBException {
+    editFileChild(objectXml, version, "Template", "Templates", name, null);
+  }
+
+  /** Переименовывает макет, сохраняя его содержимое, UUID и ссылки владельца. */
+  public static void renameTemplate(Path objectXml, SchemaVersion version, String oldName, String newName)
+    throws IOException, JAXBException {
+    editFileChild(objectXml, version, "Template", "Templates", oldName, newName);
+  }
+
+  private static void editFileChild(Path owner, SchemaVersion version, String tag, String folder,
+      String name, String newName) throws IOException, JAXBException {
+    CatalogNameConstraints.check(name);
+    if (newName != null) {
+      CatalogNameConstraints.check(newName);
     }
-    mutateAndWrite(objectXml, version, (xml, containerLocal) -> {
-      String entry = "<Form>" + escapeXml(formName) + "</Form>";
-      int at = xml.indexOf(entry);
-      if (at < 0) {
-        throw new IllegalArgumentException("Форма не найдена: " + formName);
-      }
-      // Запись занимает свою строку: уходит строка целиком, с отступом и переводом строки после неё
-      String updated = removeRegion(xml, new MdObjectXmlRegions.Region(at, at + entry.length()));
-      // Слоты основных и вспомогательных форм, указывающие на удаляемую,
-      // становятся пустыми самозакрывающимися элементами
-      updated = updated.replaceAll(
-        "<([A-Za-z]*Form)>[^<]*[.]Form[.]" + java.util.regex.Pattern.quote(formName) + "</\\1>",
-        "<$1/>");
-      return collapseRootChildObjects(updated, containerLocal);
-    });
-    Path formsDir = objectXml.toAbsolutePath().normalize().getParent()
-      .resolve(stemOf(objectXml))
-      .resolve("Forms");
-    Path descriptor = formsDir.resolve(formName + ".xml");
-    Files.deleteIfExists(descriptor);
-    Path contentDir = formsDir.resolve(formName);
-    if (Files.isDirectory(contentDir)) {
-      try (var walk = Files.walk(contentDir)) {
-        for (Path path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
-          Files.deleteIfExists(path);
+    Path directory = owner.toAbsolutePath().normalize().getParent().resolve(stemOf(owner)).resolve(folder);
+    Path descriptor = directory.resolve(name + ".xml");
+    Path content = directory.resolve(name);
+    boolean hasDescriptor = Files.isRegularFile(descriptor);
+    if (hasDescriptor) {
+      SupportRules.ensureEditable(descriptor);
+    }
+
+    if (newName == null) {
+      mutateAndWrite(owner, version, (xml, kind) -> editFileChildEntry(xml, kind, tag, name, null));
+      Files.deleteIfExists(descriptor);
+      if (Files.isDirectory(content)) {
+        try (var walk = Files.walk(content)) {
+          for (Path file : walk.sorted(java.util.Comparator.reverseOrder()).toList()) {
+            Files.deleteIfExists(file);
+          }
         }
       }
+      return;
     }
+
+    if (!hasDescriptor) {
+      throw new IllegalArgumentException("Файл описания не найден: " + name);
+    }
+    Path renamedDescriptor = directory.resolve(newName + ".xml");
+    Path renamedContent = directory.resolve(newName);
+    if (Files.exists(renamedDescriptor) || Files.exists(renamedContent)) {
+      throw new IllegalArgumentException("Имя уже занято: " + newName);
+    }
+    String description = Files.readString(descriptor, StandardCharsets.UTF_8);
+    List<String> properties = List.of("MetaDataObject", tag, "Properties");
+    XmlLines.Node nameNode = XmlLines.children(description, properties).stream()
+      .filter(node -> "Name".equals(node.name()) && name.equals(fileChildText(description, node)))
+      .findFirst()
+      .orElseThrow(() -> new IllegalArgumentException("Имя в файле описания не совпадает: " + name));
+    String updatedDescriptor = replaceFileChildText(description, nameNode, newName);
+
+    mutateAndWrite(owner, version, (xml, kind) -> editFileChildEntry(xml, kind, tag, name, newName));
+    Files.writeString(renamedDescriptor, updatedDescriptor, StandardCharsets.UTF_8,
+      java.nio.file.StandardOpenOption.CREATE_NEW);
+    Files.delete(descriptor);
+    if (Files.exists(content)) {
+      Files.move(content, renamedContent);
+    }
+  }
+
+  private static String editFileChildEntry(String xml, String kind, String tag, String name, String newName)
+    throws XMLStreamException {
+    XmlLines.Node entry = XmlLines.children(xml, List.of("MetaDataObject", kind, "ChildObjects")).stream()
+      .filter(node -> tag.equals(node.name()) && name.equals(fileChildText(xml, node)))
+      .findFirst()
+      .orElseThrow(() -> new IllegalArgumentException("Узел состава не найден: " + name));
+    if (newName != null) {
+      ChildNodeNames.ensureFree(xml, kind, tag, newName, name, "Form".equals(tag) ? "Форма" : "Макет");
+    }
+    String updated = newName == null
+      ? collapseRootChildObjects(removeRegion(xml, new MdObjectXmlRegions.Region(entry.start(), entry.end())), kind)
+      : replaceFileChildText(xml, entry, newName);
+
+    List<XmlLines.Node> properties = XmlLines.children(updated, List.of("MetaDataObject", kind, "Properties"));
+    String source = updated;
+    String ownerName = properties.stream().filter(node -> "Name".equals(node.name()))
+      .map(node -> fileChildText(source, node)).findFirst()
+      .orElseThrow(() -> new IllegalArgumentException("У владельца нет свойства Name."));
+    String prefix = kind + "." + ownerName + "." + tag + ".";
+    // Правим только ссылки на свой узел в свойствах владельца, поля других объектов не затрагиваем.
+    for (XmlLines.Node property : properties.reversed()) {
+      if (isFileChildReference(tag, property.name()) && (prefix + name).equals(fileChildText(updated, property))) {
+        updated = newName == null
+          ? updated.substring(0, property.start()) + "<" + property.name() + "/>" + updated.substring(property.end())
+          : replaceFileChildText(updated, property, prefix + newName);
+      }
+    }
+    return updated;
+  }
+
+  private static boolean isFileChildReference(String tag, String property) {
+    return "Form".equals(tag) ? property.endsWith("Form")
+      : "MainDataCompositionSchema".equals(property) || "MainAnalyticsSystemSchema".equals(property);
+  }
+
+  private static String fileChildText(String xml, XmlLines.Node node) {
+    int open = XmlLines.startTagEnd(xml, node.start());
+    int close = xml.lastIndexOf('<', node.end() - 1);
+    return close > open ? xml.substring(open + 1, close).trim() : "";
+  }
+
+  private static String replaceFileChildText(String xml, XmlLines.Node node, String text) {
+    int open = XmlLines.startTagEnd(xml, node.start());
+    int close = xml.lastIndexOf('<', node.end() - 1);
+    return xml.substring(0, open + 1) + escapeXml(text) + xml.substring(close);
   }
 
   private static String stemOf(Path objectXml) {

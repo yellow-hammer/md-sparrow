@@ -32,7 +32,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * Создание и удаление макета схемы компоновки данных «как конфигуратор».
@@ -77,11 +76,6 @@ public final class DcsTemplateScaffold {
   private static final String COMMON_TEMPLATE_DESCRIPTOR =
     GOLDEN_DCS + COMMON_TEMPLATES_DIRECTORY + "/" + COMMON_TEMPLATE_PROTO + ".xml";
 
-  /** Ссылка основной схемы на удаляемый макет: {@code <Вид>.<Владелец>.Template.<Имя>}. */
-  private static String mainSchemaPointsAt(String name) {
-    return "<" + MAIN_SCHEMA + ">[^<]*[.]" + TEMPLATE + "[.]" + Pattern.quote(name) + "</" + MAIN_SCHEMA + ">";
-  }
-
   private DcsTemplateScaffold() {
   }
 
@@ -118,9 +112,7 @@ public final class DcsTemplateScaffold {
     if (Files.exists(descriptor) || Files.isDirectory(templates.resolve(name))) {
       throw new IllegalArgumentException("Макет уже существует: " + name);
     }
-    if (templateEntry(ownerText, ownerKind, name) != null) {
-      throw new IllegalArgumentException("Макет уже объявлен в составе: " + name);
-    }
+    ChildNodeNames.ensureFree(ownerText, ownerKind, TEMPLATE, name, null, "Макет");
 
     // Тот же владелец и то же имя дают те же UUID
     String seed = GoldenUuid.from(
@@ -156,9 +148,7 @@ public final class DcsTemplateScaffold {
   public static void remove(Path ownerXml, SchemaVersion version, String name)
     throws IOException, JAXBException {
     SupportRules.ensureEditable(ownerXml);
-    if (name == null || name.isBlank()) {
-      throw new IllegalArgumentException("Введите имя макета.");
-    }
+    CatalogNameConstraints.check(name);
     String ownerText = Files.readString(ownerXml, StandardCharsets.UTF_8);
     String ownerKind = ownerKind(ownerText);
     if (CONFIGURATION.equals(ownerKind)) {
@@ -173,19 +163,7 @@ public final class DcsTemplateScaffold {
     // У макета своё правило поддержки: разрешение на объект его не открывает
     SupportRules.ensureEditable(descriptor);
     requireDcsTemplateType(Files.readString(descriptor, StandardCharsets.UTF_8), name);
-    XmlLines.Node entry = templateEntry(ownerText, ownerKind, name);
-    if (entry == null) {
-      throw new IllegalArgumentException("Макет не объявлен в составе: " + name);
-    }
-    int[] line = XmlLines.wholeLines(ownerText, entry.start(), entry.end(), TEMPLATE);
-    String updated = ownerText.substring(0, line[0]) + ownerText.substring(line[1]);
-    updated = collapseEmptyChildObjects(updated, ownerKind);
-    updated = updated.replaceFirst(mainSchemaPointsAt(name), "<" + MAIN_SCHEMA + "/>");
-    MdObjectStructureRead.read(updated.getBytes(StandardCharsets.UTF_8), version);
-
-    Files.writeString(ownerXml, updated, StandardCharsets.UTF_8);
-    Files.deleteIfExists(descriptor);
-    deleteRecursively(templates.resolve(name));
+    MdObjectChildMutations.deleteTemplate(ownerXml, version, name);
   }
 
   /** Общий макет: описание и содержимое в {@code CommonTemplates/}, запись в составе конфигурации. */
@@ -286,16 +264,6 @@ public final class DcsTemplateScaffold {
     throw new IllegalArgumentException("У владельца нет свойства Name.");
   }
 
-  /** Запись макета в корневом ChildObjects владельца; {@code null}, если её нет. */
-  private static XmlLines.Node templateEntry(String ownerXml, String ownerKind, String name) {
-    for (XmlLines.Node node : XmlLines.children(ownerXml, List.of(META_DATA_OBJECT, ownerKind, CHILD_OBJECTS))) {
-      if (TEMPLATE.equals(node.name()) && name.equals(text(ownerXml, node))) {
-        return node;
-      }
-    }
-    return null;
-  }
-
   /** Текст элемента без разметки: между открывающим и закрывающим тегами. */
   private static String text(String xml, XmlLines.Node node) {
     int open = xml.indexOf('>', node.start());
@@ -374,22 +342,6 @@ public final class DcsTemplateScaffold {
     }
     int closing = xml.lastIndexOf("</", properties.end() - 1);
     return insertLineBefore(xml, closing, XmlLines.indentAt(xml, properties.start()) + '\t' + element + eol);
-  }
-
-  /** Опустевший состав сворачивается в {@code <ChildObjects/>}: так его пишет платформа. */
-  private static String collapseEmptyChildObjects(String xml, String ownerKind) {
-    XmlLines.Node childObjects = XmlLines.children(xml, List.of(META_DATA_OBJECT, ownerKind)).stream()
-      .filter(node -> CHILD_OBJECTS.equals(node.name()))
-      .findFirst()
-      .orElse(null);
-    if (childObjects == null || xml.startsWith("/>", childObjects.end() - 2)) {
-      return xml;
-    }
-    String inner = text(xml, childObjects);
-    if (!inner.isBlank()) {
-      return xml;
-    }
-    return xml.substring(0, childObjects.start()) + "<" + CHILD_OBJECTS + "/>" + xml.substring(childObjects.end());
   }
 
   /** Вставляет строку {@code line} перед строкой, на которой стоит {@code offset}. */
