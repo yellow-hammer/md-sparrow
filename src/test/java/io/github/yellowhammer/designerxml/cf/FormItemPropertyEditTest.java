@@ -87,6 +87,7 @@ class FormItemPropertyEditTest {
     String before = text(file);
     FormItemPropertyEdit.apply(file, VERSION, List.of(change(null, "Title", "Новый заголовок формы")));
     assertThat(FormContentRead.read(file, VERSION).title).isEqualTo("Новый заголовок формы");
+    assertThat(text(file)).contains("</Title>\r\n\t<UseForFoldersAndItems>Items</UseForFoldersAndItems>");
     FormItemPropertyEdit.apply(file, VERSION, List.of(change(null, "Title", null)));
     assertThat(text(file)).isEqualTo(before);
   }

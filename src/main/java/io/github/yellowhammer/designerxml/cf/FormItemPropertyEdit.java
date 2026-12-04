@@ -122,6 +122,14 @@ public final class FormItemPropertyEdit {
         current.end(),
         XmlGranularPatch.formatReplacementPreservingIndent(xml, current.start(), elementXml)));
     }
+    if (itemId == null && "Title".equals(name) && !item.properties().isEmpty()) {
+      // Заголовок самой формы конфигуратор выгружает первым, до свойств основного реквизита.
+      int first = item.properties().values().iterator().next().start();
+      String indent = XmlGranularPatch.currentLineIndent(xml, first);
+      int start = xml.substring(first - indent.length(), first).equals(indent) ? first - indent.length() : first;
+      return Optional.of(new XmlGranularPatch.Replacement(start, start,
+        XmlGranularPatch.formatInsertion(xml, indent, elementXml) + XmlGranularPatch.fileEol(xml)));
+    }
     return Optional.of(insertion(xml, item, elementXml));
   }
 
