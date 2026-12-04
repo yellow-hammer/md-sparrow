@@ -32,7 +32,6 @@ import java.util.Map;
 
 import io.github.yellowhammer.designerxml.cf.MdObjectStructureDto;
 import io.github.yellowhammer.designerxml.cf.StandardAttributeLabels;
-import io.github.yellowhammer.designerxml.cf.MdTypeDescriptionDto;
 import io.github.yellowhammer.designerxml.cf.ChildContentFile;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import org.eclipse.emf.ecore.EClass;
@@ -76,8 +75,8 @@ public final class EdtObjectStructure {
     MdObjectStructureDto dto = new MdObjectStructureDto();
     dto.kind = decapitalize(node.kind());
     dto.internalName = node.name();
-    dto.attributes = nodes(node.list("attributes"));
-    dto.tabularSections = tabularSections(node);
+    dto.attributes = nodes(node.list("attributes"), model);
+    dto.tabularSections = tabularSections(node, model);
     dto.standardAttributes = names(node.list("standardAttributes"));
     // Подпись стандартного реквизита даёт платформа, а файл - только переопределения
     dto.standardAttributeSynonyms = new LinkedHashMap<>(StandardAttributeLabels.ofObject(dto.kind));
@@ -195,27 +194,27 @@ public final class EdtObjectStructure {
     return synonyms;
   }
 
-  private static List<MdObjectStructureDto.MdNodeDto> nodes(List<EdtNode> children) {
+  private static List<MdObjectStructureDto.MdNodeDto> nodes(List<EdtNode> children, EdtModel model) {
     List<MdObjectStructureDto.MdNodeDto> nodes = new ArrayList<>();
     for (EdtNode child : children) {
       MdObjectStructureDto.MdNodeDto node = new MdObjectStructureDto.MdNodeDto(
           child.name(),
           EdtPropertyValues.localized(child, "synonym"),
           child.property("comment"));
-      node.type = typeDescription(child);
+      node.type = EdtTypeDescription.read(child, "type", model);
       nodes.add(node);
     }
     return nodes;
   }
 
-  private static List<MdObjectStructureDto.MdTabularSectionDto> tabularSections(EdtNode node) {
+  private static List<MdObjectStructureDto.MdTabularSectionDto> tabularSections(EdtNode node, EdtModel model) {
     List<MdObjectStructureDto.MdTabularSectionDto> sections = new ArrayList<>();
     for (EdtNode child : node.list("tabularSections")) {
       MdObjectStructureDto.MdTabularSectionDto section = new MdObjectStructureDto.MdTabularSectionDto();
       section.name = child.name();
       section.synonym = EdtPropertyValues.localized(child, "synonym");
       section.comment = child.property("comment");
-      section.attributes = nodes(child.list("attributes"));
+      section.attributes = nodes(child.list("attributes"), model);
       section.standardAttributes = names(child.list("standardAttributes"));
       section.standardAttributeSynonyms = new LinkedHashMap<>(StandardAttributeLabels.ofTabularSection());
       section.standardAttributeSynonyms.putAll(synonyms(child.list("standardAttributes")));
@@ -242,18 +241,6 @@ public final class EdtObjectStructure {
       sections.add(section);
     }
     return sections;
-  }
-
-  /** Тип значения: EDT записывает его именами платформы, без пространств имён. */
-  private static MdTypeDescriptionDto typeDescription(EdtNode node) {
-    List<EdtNode> types = node.list("type");
-    if (types.isEmpty()) {
-      return null;
-    }
-    MdTypeDescriptionDto dto = new MdTypeDescriptionDto();
-    dto.types = EdtPropertyValues.list(types.get(0), "types");
-    dto.typeSets = EdtPropertyValues.list(types.get(0), "typeSet");
-    return dto;
   }
 
   /** Вид объекта в терминах контракта: {@code Catalog} - {@code catalog}. */
