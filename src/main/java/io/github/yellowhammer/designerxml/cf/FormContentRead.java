@@ -80,7 +80,9 @@ public final class FormContentRead {
     Object attributes = JaxbReflect.getOptional(form, "getAttributes");
     if (attributes != null) {
       for (Object attribute : JaxbReflect.list(attributes, "getAttribute")) {
-        dto.attributes.add(readAttribute(attribute));
+        FormAttributeDto a = readAttribute(attribute);
+        a.savedData = JaxbReflect.getBooleanOptional(attribute, "isSavedData");
+        dto.attributes.add(a);
       }
     }
     Object commands = JaxbReflect.getOptional(form, "getCommands");
@@ -89,6 +91,7 @@ public final class FormContentRead {
         FormCommandDto c = new FormCommandDto();
         c.name = JaxbReflect.getStringOptional(command, "getName");
         c.title = titleText(command);
+        c.toolTip = LocalStringSync.first(JaxbReflect.getOptional(command, "getToolTip"));
         Object action = JaxbReflect.getOptional(command, "getAction");
         c.action = action == null ? null : JaxbReflect.getStringOptional(action, "getValue");
         dto.commands.add(c);
@@ -148,21 +151,22 @@ public final class FormContentRead {
     for (String type : ATTACHED_ITEMS) {
       Object attached = JaxbReflect.getOptional(owner, "get" + type);
       if (attached != null) {
-        out.add(readItem(type, attached));
+        out.add(readItem(type, attached, true));
       }
     }
     Object childItems = JaxbReflect.getOptional(owner, "getChildItems");
     if (childItems != null) {
       for (JAXBElement<?> element : JaxbReflect.<JAXBElement<?>>list(childItems, "getItems")) {
-        out.add(readItem(element.getName().getLocalPart(), element.getValue()));
+        out.add(readItem(element.getName().getLocalPart(), element.getValue(), false));
       }
     }
     return out;
   }
 
-  private static FormItemDto readItem(String type, Object item) {
+  private static FormItemDto readItem(String type, Object item, boolean attached) {
     FormItemDto dto = new FormItemDto();
     dto.type = type;
+    dto.attached = attached;
     dto.name = JaxbReflect.getStringOptional(item, "getName");
     dto.id = decimalText(JaxbReflect.getOptional(item, "getId"));
     dto.title = titleText(item);

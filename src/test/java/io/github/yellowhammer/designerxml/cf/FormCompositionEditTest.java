@@ -71,6 +71,36 @@ class FormCompositionEditTest {
   }
 
   @Test
+  void switchesMainAttributeAndUpdatesSavedData() throws Exception {
+    String previous = FormContentRead.read(form, V).attributes.stream().filter(a -> a.main).map(a -> a.name)
+      .findFirst().orElse(null);
+    FormCompositionEdit.addAttribute(form, V,
+      """
+        {"name":"НовыйРеквизит","type":{"types":["xs:string"]}}
+        """);
+    FormCompositionEdit.setAttribute(form, V, "НовыйРеквизит", """
+        {"main":true,"savedData":true}
+        """);
+    assertThat(FormContentRead.read(form, V).attributes).filteredOn(a -> a.main).singleElement().satisfies(a -> {
+      assertThat(a.name).isEqualTo("НовыйРеквизит");
+      assertThat(a.savedData).isTrue();
+    });
+    FormCompositionEdit.setAttribute(form, V, "НовыйРеквизит", """
+        {"main":false,"savedData":false}
+        """);
+    assertThat(FormContentRead.read(form, V).attributes).filteredOn(a -> "НовыйРеквизит".equals(a.name)).singleElement()
+      .satisfies(a -> {
+        assertThat(a.main).isFalse();
+        assertThat(a.savedData).isFalse();
+      });
+    FormCompositionEdit.deleteAttribute(form, V, "НовыйРеквизит");
+    if (previous != null) {
+      FormCompositionEdit.setAttribute(form, V, previous, "{\"main\":true}");
+    }
+    assertThat(text()).isEqualTo(original);
+  }
+
+  @Test
   void attributeWithColumnsIsAddedAfterLastAndDeletedBack() throws Exception {
     String id = FormCompositionEdit.addAttribute(form, V, "{\"name\": \"Товары\", \"title\": \"Товары\","
       + " \"type\": {\"types\": [\"v8:ValueTable\"]}, \"columns\": [{\"name\": \"Номенклатура\","
@@ -242,6 +272,29 @@ class FormCompositionEditTest {
     FormCompositionEdit.setEvent(form, V, table, "Selection", "Выбор", null);
     assertThat(text()).contains("<Event name=\"Selection\">Выбор</Event>");
     FormCompositionEdit.setEvent(form, V, table, "Selection", "СписокВзаимодействийВыбор", null);
+    assertThat(text()).isEqualTo(original);
+  }
+
+  @Test
+  void oneExtensionHandlerCanBeChangedWithoutReplacingAnother() throws Exception {
+    String label = item("ТекущаяСтраница").id;
+    FormCompositionEdit.setEvent(form, V, label, "Click", "ПередНажатием", "Before");
+    FormCompositionEdit.setEvent(form, V, label, "Click", "ПослеНажатия", "After");
+    assertThat(item("ТекущаяСтраница").events).extracting(e -> e.handler)
+      .containsExactly("ПередНажатием", "ПослеНажатия");
+
+    FormCompositionEdit.setEvent(form, V, label, "Click", null, "Before");
+    assertThat(item("ТекущаяСтраница").events).extracting(e -> e.handler).containsExactly("ПослеНажатия");
+    FormCompositionEdit.setEvent(form, V, label, "Click", null, "After");
+    assertThat(text()).isEqualTo(original);
+  }
+
+  @Test
+  void commandActionCanBeUnboundWithoutDeletingCommand() throws Exception {
+    FormCompositionEdit.setCommand(form, V, "ДобавитьКомментарий", "{\"action\": \"\"}");
+    assertThat(content().commands).filteredOn(c -> "ДобавитьКомментарий".equals(c.name))
+      .extracting(c -> c.action).containsExactly((String) null);
+    FormCompositionEdit.setCommand(form, V, "ДобавитьКомментарий", "{\"action\": \"ДобавитьКомментарий\"}");
     assertThat(text()).isEqualTo(original);
   }
 

@@ -98,7 +98,7 @@ public final class FormItemPropertyEdit {
     String xml,
     Map<String, List<FormItemPropertyDto>> dictionary,
     FormItemPropertyChangeDto change) {
-    String itemId = required(change.itemId, "itemId");
+    String itemId = change.itemId == null ? null : required(change.itemId, "itemId");
     String name = required(change.property, "property");
     FormItemRegion item = findItem(xml, itemId);
     FormItemPropertyDto spec = FormItemPropertyDictionary.find(dictionary, item.type(), name)
@@ -108,8 +108,12 @@ public final class FormItemPropertyEdit {
       throw new IllegalArgumentException("свойство " + name + " записано атрибутом, точечная запись его не меняет");
     }
     MdObjectXmlRegions.Region current = item.properties().get(name);
-    if (change.value == null) {
-      return current == null ? Optional.empty() : Optional.of(removal(xml, current));
+    boolean localized = "localString".equals(spec.kind) || "formattedString".equals(spec.kind);
+    if (localized && current != null) {
+      return FormLocalizedProperty.change(xml, current.start(), current.end(), change.value);
+    }
+    if (change.value == null || localized && change.value.isEmpty()) {
+      return current == null ? Optional.empty() : Optional.of(FormLocalizedProperty.remove(xml, current.start(), current.end()));
     }
     String elementXml = elementXml(spec, name, change.value);
     if (current != null) {
@@ -136,21 +140,6 @@ public final class FormItemPropertyEdit {
       item.insertPos(),
       item.insertPos(),
       XmlGranularPatch.formatInsertion(xml, item.insertIndent(), elementXml) + eol);
-  }
-
-  /** Убирает узел свойства вместе с отступом его строки, чтобы не осталось пустой строки. */
-  private static XmlGranularPatch.Replacement removal(String xml, MdObjectXmlRegions.Region current) {
-    int from = current.start();
-    while (from > 0 && (xml.charAt(from - 1) == ' ' || xml.charAt(from - 1) == '\t')) {
-      from--;
-    }
-    if (from > 0 && xml.charAt(from - 1) == '\n') {
-      from--;
-    }
-    if (from > 0 && xml.charAt(from - 1) == '\r') {
-      from--;
-    }
-    return new XmlGranularPatch.Replacement(from, current.end(), "");
   }
 
   /** Узел свойства в том виде, в каком его пишет платформа. */
@@ -207,11 +196,15 @@ public final class FormItemPropertyEdit {
     throws JAXBException {
     FormContentDto content = FormContentRead.read(bytes, version);
     for (FormItemPropertyChangeDto change : changes) {
-      FormItemDto item = findItem(content.items, change.itemId);
-      if (item == null) {
-        throw new IllegalStateException("после записи в форме нет элемента " + change.itemId);
+      Map<String, String> properties = content.properties;
+      if (change.itemId != null) {
+        FormItemDto item = findItem(content.items, change.itemId);
+        if (item == null) {
+          throw new IllegalStateException("после записи в форме нет элемента " + change.itemId);
+        }
+        properties = item.properties;
       }
-      String written = item.properties.get(change.property);
+      String written = properties.get(change.property);
       if (!sameValue(written, change.value)) {
         throw new IllegalStateException(
           "свойство " + change.property + " записано как " + written + ", а ожидали " + change.value);

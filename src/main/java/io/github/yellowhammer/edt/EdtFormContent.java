@@ -159,6 +159,7 @@ public final class EdtFormContent {
   private static FormItemDto item(EdtNode node, String container, EdtModel model) {
     FormItemDto item = new FormItemDto();
     item.type = kindOf(node, container, model);
+    item.attached = !"items".equals(container);
     item.name = node.name();
     item.id = node.property("id");
     item.title = EdtPropertyValues.localized(node, "title");
@@ -246,6 +247,7 @@ public final class EdtFormContent {
         attribute.columns.add(dto);
       }
       attribute.main = Boolean.parseBoolean(node.property("main"));
+      attribute.savedData = Boolean.parseBoolean(node.property("savedData"));
       // У динамического списка основная таблица лежит в описании его вида
       attribute.mainTable = node.list("extInfo").stream()
           .map(info -> info.property("mainTable"))
@@ -264,6 +266,7 @@ public final class EdtFormContent {
       FormCommandDto command = new FormCommandDto();
       command.name = node.name();
       command.title = EdtPropertyValues.localized(node, "title");
+      command.toolTip = EdtPropertyValues.localized(node, "toolTip");
       command.action = action(node);
       commands.add(command);
     }
@@ -299,7 +302,12 @@ public final class EdtFormContent {
       event.name = node.property("event");
       event.handler = node.property("name");
       String callType = node.property("callType");
-      event.callType = callType.isEmpty() ? null : callType;
+      if (callType.isEmpty()) {
+        String type = node.attributes().getOrDefault("xsi:type", "").replaceFirst("^.*:", "");
+        event.callType = "EventHandlerExtension".equals(type) ? "Before" : null;
+      } else {
+        event.callType = callType;
+      }
       events.add(event);
     }
     return events;

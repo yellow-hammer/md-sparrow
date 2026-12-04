@@ -82,6 +82,82 @@ class FormItemPropertyEditTest {
   }
 
   @Test
+  void changesFormTitleWithoutRewritingItsChildren() throws Exception {
+    Path file = form();
+    String before = text(file);
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change(null, "Title", "Новый заголовок формы")));
+    assertThat(FormContentRead.read(file, VERSION).title).isEqualTo("Новый заголовок формы");
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change(null, "Title", null)));
+    assertThat(text(file)).isEqualTo(before);
+  }
+
+  @Test
+  void changesOnlyTheActiveTranslationInSsl31Tooltip() throws Exception {
+    Path file = multilingualForm();
+    String before = text(file);
+
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change("488", "ToolTip", "Страна & регион")));
+
+    assertThat(text(file)).isEqualTo(before.replace("<v8:content>Страна адреса</v8:content>",
+      "<v8:content>Страна &amp; регион</v8:content>"));
+    assertThat(item(FormContentRead.read(file, VERSION), "Страна").properties.get("ToolTip"))
+      .isEqualTo("Страна & регион");
+  }
+
+  @Test
+  void clearingTitlePreservesOtherTranslationsAndFormattingFlag() throws Exception {
+    Path file = form();
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change("151", "Title", "Русский")));
+    String english = "<v8:item><v8:lang>en</v8:lang><v8:content>English</v8:content></v8:item>";
+    String added = text(file);
+    MdObjectXmlRegions.Region title = FormXmlRegions.findItem(added, "151").properties().get("Title");
+    String before = added.substring(0, title.start())
+      + added.substring(title.start(), title.end()).replace("<Title formatted=\"false\">",
+        "<Title formatted=\"true\">" + english)
+      + added.substring(title.end());
+    Files.writeString(file, before);
+
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change("151", "Title", null)));
+
+    assertThat(text(file)).isEqualTo(before.replaceFirst(
+      "(?s)(</v8:item>)\\r?\\n[\\t ]*<v8:item>\\s*<v8:lang>ru</v8:lang>\\s*<v8:content>Русский</v8:content>\\s*</v8:item>",
+      "$1"));
+    assertThat(text(file)).contains("<Title formatted=\"true\">" + english);
+    assertThat(item(FormContentRead.read(file, VERSION), "ГруппаШапкаРасширеннаяПодсказка").title).isNull();
+  }
+
+  @Test
+  void appendsTranslationWhenOnlyAnotherLanguageExists() throws Exception {
+    Path file = form();
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change(null, "Title", "Anglais")));
+    String before = text(file).replace("<v8:lang>ru</v8:lang>\r\n\t\t\t<v8:content>Anglais</v8:content>",
+      "<v8:lang>en</v8:lang>\r\n\t\t\t<v8:content>Anglais</v8:content>");
+    Files.writeString(file, before);
+
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change(null, "Title", "Заголовок")));
+
+    assertThat(text(file)).contains("<v8:lang>en</v8:lang>\r\n\t\t\t<v8:content>Anglais</v8:content>");
+    assertThat(FormContentRead.read(file, VERSION).title).isEqualTo("Заголовок");
+  }
+
+  @Test
+  void changingCommandTooltipPreservesOtherTranslations() throws Exception {
+    Path file = multilingualForm();
+    String before = text(file);
+
+    FormCompositionEdit.setCommand(file, VERSION, "КомандаОК", "{\"toolTip\":\"Подтвердить & закрыть\"}");
+
+    assertThat(text(file)).isEqualTo(before.replace("<v8:content>Подтвердить изменения и закрыть форму</v8:content>",
+      "<v8:content>Подтвердить &amp; закрыть</v8:content>"));
+  }
+
+  private Path multilingualForm() throws Exception {
+    Path source = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "DataProcessors",
+      "ВводКонтактнойИнформации", "Forms", "ВводАдреса", "Ext", "Form.xml");
+    return Files.copy(source, tempDir.resolve("Form.xml"));
+  }
+
+  @Test
   void меняетЗаписанноеСвойствоНеТрогаяОстальнойФайл() throws Exception {
     Path form = form();
     String before = text(form);

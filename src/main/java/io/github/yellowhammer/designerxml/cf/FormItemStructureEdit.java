@@ -52,10 +52,6 @@ import java.util.regex.Pattern;
  */
 public final class FormItemStructureEdit {
 
-  /** Виды элементов, в которые вкладываются другие элементы. */
-  private static final Set<String> CONTAINERS = Set.of("UsualGroup", "Page", "Pages", "Table", "ColumnGroup");
-  /** Виды, которые не бывают колонками таблицы. */
-  private static final Set<String> NOT_COLUMNS = Set.of("UsualGroup", "Page", "Pages", "Table");
   /** Вид элемента по ключу описания. */
   private static final Map<String, String> KIND_TYPES = Map.of(
     "input", "InputField", "check", "CheckBoxField", "label", "LabelDecoration",
@@ -102,7 +98,7 @@ public final class FormItemStructureEdit {
     String[] created = new String[1];
     edit(formXml, version, (xml, tree) -> {
       FormTree.Node parent = parent(tree, parentId);
-      checkPlacement(parent, KIND_TYPES.get(item.kind()));
+      checkTreePlacement(parent.type, item, FormItemPropertyDictionary.itemKinds(version));
       Set<String> names = new HashSet<>();
       collectNames(item, names);
       for (String name : names) {
@@ -114,8 +110,11 @@ public final class FormItemStructureEdit {
       created[0] = String.valueOf(tree.maxId() + 1);
       String eol = XmlLines.newline(xml);
       Insertion at = insertion(xml, tree, parent, beforeId);
+      if (item.hasBoundTable()) {
+        item.resolveDynamicLists(FormContentRead.read(xml.getBytes(StandardCharsets.UTF_8), version).attributes);
+      }
       StringBuilder block = new StringBuilder();
-      FormScaffold.appendItem(block, item, version, ids, at.depth, eol);
+      FormScaffold.appendItem(block, item, version, ids, at.depth, eol, parent.type);
       return List.of(at.replacement(block.toString()));
     }, updated -> requireItem(updated, created[0]));
     return created[0];
@@ -276,10 +275,10 @@ public final class FormItemStructureEdit {
       return tree.form;
     }
     FormTree.Node parent = tree.item(parentId.trim());
-    if (parent == null || parent.attached) {
+    if (parent == null) {
       throw new IllegalArgumentException("В форме нет элемента с номером " + parentId + ".");
     }
-    if (!CONTAINERS.contains(parent.type)) {
+    if (!container(parent.type)) {
       throw new IllegalArgumentException("Элемент " + parent.name + " (" + parent.type + ") не содержит элементов.");
     }
     return parent;
@@ -308,17 +307,7 @@ public final class FormItemStructureEdit {
    * @param type       вид размещаемого элемента
    */
   public static void checkPlacement(String parentType, String parentName, String type) {
-    boolean ok;
-    if ("Pages".equals(parentType)) {
-      ok = "Page".equals(type);
-    } else if ("Page".equals(type)) {
-      ok = false;
-    } else if ("Table".equals(parentType) || "ColumnGroup".equals(parentType)) {
-      ok = !NOT_COLUMNS.contains(type);
-    } else {
-      ok = true;
-    }
-    if (!ok) {
+    if (!FormItemKind.fits(type, parentType)) {
       throw new IllegalArgumentException("Элемент вида " + type + " не размещается в "
         + (parentType == null ? "форме" : parentType + " " + parentName) + ".");
     }
@@ -329,9 +318,27 @@ public final class FormItemStructureEdit {
     return KIND_TYPES.get(kind);
   }
 
+  /** Ключ старого описания для элементов с эталонами, иначе имя вида. */
+  static String legacyKind(String type) {
+    return KIND_TYPES.entrySet().stream().filter(entry -> entry.getValue().equals(type))
+      .map(Map.Entry::getKey).findFirst().orElse(type);
+  }
+
+  /** Проверяет допустимость каждого узла нового поддерева в целевой версии. */
+  public static void checkTreePlacement(String parentType, FormScaffold.FormItemDef item, Set<String> supported) {
+    if (!supported.contains(item.type())) {
+      throw new IllegalArgumentException("В этой версии формата нет элемента " + item.type() + ".");
+    }
+    checkPlacement(parentType, null, item.type());
+    if (!item.items().isEmpty() && !container(item.type())) {
+      throw new IllegalArgumentException("Элемент " + item.name() + " не содержит элементов.");
+    }
+    item.items().forEach(child -> checkTreePlacement(item.type(), child, supported));
+  }
+
   /** Может ли элемент этого вида содержать другие элементы. */
   public static boolean container(String type) {
-    return CONTAINERS.contains(type);
+    return FormItemKind.container(type);
   }
 
   /** Имена элемента и вложенных в описании; повтор имени - отказ. */
@@ -417,9 +424,13 @@ public final class FormItemStructureEdit {
   // ---------- текст ----------
 
   /** Место нового элемента: замена и отступ элемента в табуляциях. */
-  private record Insertion(int at, int depth, String prefix, String suffix) {
+  private record Insertion(int at, int end, int depth, String prefix, String suffix) {
+    Insertion(int at, int depth, String prefix, String suffix) {
+      this(at, at, depth, prefix, suffix);
+    }
+
     XmlGranularPatch.Replacement replacement(String block) {
-      return new XmlGranularPatch.Replacement(at, at, prefix + block + suffix);
+      return new XmlGranularPatch.Replacement(at, end, prefix + block + suffix);
     }
   }
 
@@ -451,7 +462,11 @@ public final class FormItemStructureEdit {
     } else {
       // У элемента вложенные элементы - последний узел
       if (xml.charAt(parent.end - 2) == '/') {
-        throw new IllegalArgumentException("Элемент " + parent.name + " записан пустым тегом.");
+        String ownerIndent = "\t".repeat(indent(xml, parent.start));
+        String childIndent = ownerIndent + "\t";
+        return new Insertion(parent.end - 2, parent.end, ownerIndent.length() + 2,
+          ">" + eol + childIndent + "<ChildItems>" + eol,
+          childIndent + "</ChildItems>" + eol + ownerIndent + "</" + parent.type + ">");
       }
       int closing = xml.lastIndexOf("</", parent.end - 1);
       at = lineStart(xml, closing);

@@ -104,6 +104,16 @@ class EdtFormItemPropertyEditTest {
   }
 
   @Test
+  void changesFormTitleWithoutRewritingItsChildren() throws Exception {
+    Path file = form();
+    String before = Files.readString(file);
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change(null, "Title", "Новый заголовок формы")));
+    assertThat(EdtFormContent.read(file, model).title).isEqualTo("Новый заголовок формы");
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change(null, "Title", null)));
+    assertThat(Files.readString(file)).isEqualTo(before);
+  }
+
+  @Test
   void флагЭлементаМеняетсяОднойСтрокой() throws Exception {
     Path form = form();
     List<String> before = Files.readAllLines(form, StandardCharsets.UTF_8);

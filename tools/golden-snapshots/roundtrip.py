@@ -1183,6 +1183,12 @@ class Roundtrip:
         self.ms({'op': 'cf-form-command-rename', 'formXml': form, 'oldName': 'Заполнить', 'newName': 'ЗаполнитьТовары'})
         self.ms({'op': 'cf-form-command-set', 'formXml': form, 'name': 'ЗаполнитьТовары',
                  'payloadJson': payload({'action': 'ЗаполнитьТовары'})})
+        self.ms({'op': 'cf-form-item-add', 'formXml': form, 'parentId': '-1', 'payloadJson': payload({
+            'type': 'Button', 'name': 'КнопкаЗаполнения', 'commandName': 'Form.Command.ЗаполнитьТовары'})})
+        self.ms({'op': 'cf-form-item-add', 'formXml': form, 'payloadJson': payload({
+            'type': 'SpreadSheetDocumentField', 'name': 'ТабличныйДокумент', 'dataPath': 'Документ'})})
+        self.ms({'op': 'cf-form-item-properties-set', 'formXml': form, 'payloadJson': payload([
+            {'property': 'Title', 'value': 'Товары на форме'}])})
         self.ms({'op': 'cf-form-parameter-add', 'formXml': parameters_form,
                  'payloadJson': payload({'name': 'Ключ', 'type': {'types': ['cfg:CatalogRef.Спр']}, 'key': True})})
         self.ms({'op': 'cf-form-parameter-add', 'formXml': parameters_form,

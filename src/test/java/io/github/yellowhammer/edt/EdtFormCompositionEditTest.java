@@ -83,6 +83,36 @@ class EdtFormCompositionEditTest {
   }
 
   @Test
+  void switchesMainAttributeAndUpdatesSavedData() throws Exception {
+    String previous = content().attributes.stream().filter(a -> a.main).map(a -> a.name)
+      .findFirst().orElse(null);
+    EdtFormCompositionEdit.addAttribute(form, model,
+      """
+        {"name":"НовыйРеквизит","type":{"types":["xs:string"]}}
+        """);
+    EdtFormCompositionEdit.setAttribute(form, model, "НовыйРеквизит", """
+        {"main":true,"savedData":true}
+        """);
+    assertThat(content().attributes).filteredOn(a -> a.main).singleElement().satisfies(a -> {
+      assertThat(a.name).isEqualTo("НовыйРеквизит");
+      assertThat(a.savedData).isTrue();
+    });
+    EdtFormCompositionEdit.setAttribute(form, model, "НовыйРеквизит", """
+        {"main":false,"savedData":false}
+        """);
+    assertThat(content().attributes).filteredOn(a -> "НовыйРеквизит".equals(a.name)).singleElement()
+      .satisfies(a -> {
+        assertThat(a.main).isFalse();
+        assertThat(a.savedData).isFalse();
+      });
+    EdtFormCompositionEdit.deleteAttribute(form, model, "НовыйРеквизит");
+    if (previous != null) {
+      EdtFormCompositionEdit.setAttribute(form, model, previous, "{\"main\":true}");
+    }
+    assertThat(text(form)).isEqualTo(original);
+  }
+
+  @Test
   void attributeCommandParameterAddedAndDeletedBack() throws Exception {
     String id = EdtFormCompositionEdit.addAttribute(form, model, "{\"name\": \"Товары\", \"type\": {\"types\":"
         + " [\"v8:ValueTable\"]}, \"columns\": [{\"name\": \"Цена\", \"type\": {\"types\": [\"xs:decimal\"]}}]}");
@@ -166,6 +196,40 @@ class EdtFormCompositionEditTest {
     EdtFormCompositionEdit.setEvent(form, model, table, "Selection", "Выбор", null);
     assertThat(item("СписокВзаимодействий").events).extracting(e -> e.handler)
         .contains("Выбор", "СписокАктивизацияСтроки");
+  }
+
+  @Test
+  void spreadsheetFieldUsesEventsOfItsRawEdtKind() throws Exception {
+    Path sheet = copy(src.resolve("CommonForms/СравнениеТабличныхДокументов"),
+        temp.resolve("СравнениеТабличныхДокументов"));
+    String before = text(sheet);
+    List<FormItemDto> all = new ArrayList<>();
+    collect(EdtFormContent.read(sheet, model).items, all);
+    String field = all.stream().filter(i -> "SpreadsheetDocumentField".equals(i.type)).findFirst().orElseThrow().id;
+    EdtFormCompositionEdit.setEvent(sheet, model, field, "BeforeWrite", "ОбработкаЗаписи", null);
+    assertThat(text(sheet)).contains("<name>ОбработкаЗаписи</name>");
+    EdtFormCompositionEdit.setEvent(sheet, model, field, "BeforeWrite", null, null);
+    assertThat(text(sheet)).isEqualTo(before);
+  }
+
+  @Test
+  void anAlreadyRecordedEventCanBeReboundWithoutKnowingThePlatformRelease() throws Exception {
+    Files.writeString(form, original.replace("<event>OnCreateAtServer</event>", "<event>FutureFormEvent</event>"),
+        StandardCharsets.UTF_8);
+    EdtFormCompositionEdit.setEvent(form, model, null, "FutureFormEvent", "НоваяПроцедура", null);
+    assertThat(content().events).filteredOn(e -> "FutureFormEvent".equals(e.name))
+        .extracting(e -> e.handler).containsExactly("НоваяПроцедура");
+    EdtFormCompositionEdit.setEvent(form, model, null, "FutureFormEvent", null, null);
+    assertThat(content().events).noneMatch(e -> "FutureFormEvent".equals(e.name));
+  }
+
+  @Test
+  void commandActionCanBeUnboundWithoutDeletingCommand() throws Exception {
+    EdtFormCompositionEdit.setCommand(form, model, "ДобавитьКомментарий", "{\"action\": \"\"}");
+    assertThat(content().commands).filteredOn(c -> "ДобавитьКомментарий".equals(c.name))
+        .extracting(c -> c.action).containsExactly("");
+    EdtFormCompositionEdit.setCommand(form, model, "ДобавитьКомментарий", "{\"action\": \"ДобавитьКомментарий\"}");
+    assertThat(text(form)).isEqualTo(original);
   }
 
   /** Новая запись - как у 1С:EDT для того же описания в ssl31-edt; имена и номера не в счёт. */

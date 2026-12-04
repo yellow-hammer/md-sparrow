@@ -35,6 +35,9 @@ public final class FormItemDto {
   /** Имя элемента в XML: {@code UsualGroup}, {@code InputField}, {@code Table} и т.д. */
   public String type;
 
+  /** Узел в собственном слоте родителя (контекстное меню, автопанель, подсказка и дополнения). */
+  public boolean attached;
+
   public String name;
 
   /** Идентификатор элемента внутри формы. */

@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -95,6 +96,7 @@ public final class FormCompositionEdit {
     MdTypeDescriptionDto type;
     String title;
     Boolean savedData;
+    Boolean main;
     List<AttributeDef> columns;
   }
 
@@ -242,7 +244,7 @@ public final class FormCompositionEdit {
       List<XmlGranularPatch.Replacement> out = new ArrayList<>();
       int bodyEnd = entry.columnsStart >= 0 ? entry.columnsStart : entry.end;
       if (def.title != null) {
-        out.add(child(xml, entry.start, bodyEnd, "Title", titleXml("Title", def.title), null));
+        localizedChild(xml, entry.start, bodyEnd, "Title", def.title, null).ifPresent(out::add);
       }
       if (def.type != null) {
         if (!entry.columns.isEmpty() && !tableType(def.type)) {
@@ -250,11 +252,40 @@ public final class FormCompositionEdit {
         }
         out.add(child(xml, entry.start, bodyEnd, "Type", typeXml(xml, def.type), "Title"));
       }
-      if (out.isEmpty()) {
-        throw new IllegalArgumentException("В описании нет ни заголовка, ни типа " + tag + ".");
+      if (def.main != null || def.savedData != null) {
+        if (entry.owner != null) {
+          throw new IllegalArgumentException("У колонки нет этих свойств реквизита.");
+        }
+        attributeFlag(xml, entry, "SavedData", def.savedData, "Type", out);
+        attributeFlag(xml, entry, "MainAttribute", def.main, "Type", out);
+        if (Boolean.TRUE.equals(def.main)) {
+          for (FormTree.Entry other : tree.attributes) {
+            if (other != entry) {
+              attributeFlag(xml, other, "MainAttribute", false, "Type", out);
+            }
+          }
+        }
+      } else if (def.title == null && def.type == null) {
+        throw new IllegalArgumentException("В описании нет изменяемых свойств " + tag + ".");
       }
       return out;
     }, updated -> requireAttribute(updated, path, true));
+  }
+
+  private static void attributeFlag(String xml, FormTree.Entry entry, String tag, Boolean value,
+    String after, List<XmlGranularPatch.Replacement> edits) {
+    if (value == null) {
+      return;
+    }
+    int end = entry.columnsStart >= 0 ? entry.columnsStart : entry.end;
+    Region existing = region(xml, entry.start, end, tag);
+    if (value) {
+      String anchor = "SavedData".equals(tag) && region(xml, entry.start, end, "MainAttribute") != null
+        ? "MainAttribute" : after;
+      edits.add(child(xml, entry.start, end, tag, "<" + tag + ">true</" + tag + ">", anchor));
+    } else if (existing != null) {
+      edits.add(lineRemoval(xml, existing.start, existing.end));
+    }
   }
 
   // ---------- команды ----------
@@ -344,22 +375,27 @@ public final class FormCompositionEdit {
     throws IOException, JAXBException {
     String command = required(name, "name").trim();
     CommandDef def = parse(definitionJson, CommandDef.class);
-    if (def.action != null) {
-      checkHandler(def.action.trim());
+    String procedure = def.action == null ? null : def.action.trim();
+    if (procedure != null && !procedure.isEmpty()) {
+      checkHandler(procedure);
     }
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       FormTree.Entry entry = requireEntry(tree.commands, command, "команды");
       List<XmlGranularPatch.Replacement> out = new ArrayList<>();
       if (def.title != null) {
-        out.add(child(xml, entry.start, entry.end, "Title", titleXml("Title", def.title), null));
+        localizedChild(xml, entry.start, entry.end, "Title", def.title, null).ifPresent(out::add);
       }
       if (def.toolTip != null) {
-        out.add(child(xml, entry.start, entry.end, "ToolTip", titleXml("ToolTip", def.toolTip), "Title"));
+        localizedChild(xml, entry.start, entry.end, "ToolTip", def.toolTip, "Title").ifPresent(out::add);
       }
-      if (def.action != null) {
-        out.add(action(xml, entry, "<Action>" + escape(def.action.trim()) + "</Action>"));
-      }
-      if (out.isEmpty()) {
+      if (procedure != null && !procedure.isEmpty()) {
+        out.add(action(xml, entry, "<Action>" + escape(procedure) + "</Action>"));
+      } else if (procedure != null) {
+        Region current = region(xml, entry.start, entry.end, "Action");
+        if (current != null) {
+          out.add(lineRemoval(xml, current.start, current.end));
+        }
+      } else if (def.title == null && def.toolTip == null) {
         throw new IllegalArgumentException("В описании нет ни заголовка, ни подсказки, ни действия команды.");
       }
       return out;
@@ -479,14 +515,18 @@ public final class FormCompositionEdit {
     if (!call.isEmpty() && !CALL_TYPES.contains(call)) {
       throw new IllegalArgumentException("Вид вызова обработчика - один из " + CALL_TYPES + ", а не " + call);
     }
+    String[] updatedCall = { call };
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       FormTree.Node owner = itemId == null || itemId.isBlank() ? tree.form : tree.item(itemId.trim());
       if (owner == null) {
         throw new IllegalArgumentException("В форме нет элемента с номером " + itemId + ".");
       }
-      String eventXml = "<Event name=\"" + eventName + "\"" + (call.isEmpty() ? "" : " callType=\"" + call + "\"")
+      EventRegion current = owner.eventsStart < 0 ? null : eventRegion(xml, owner, eventName, call);
+      if (current != null) {
+        updatedCall[0] = current.callType;
+      }
+      String eventXml = "<Event name=\"" + eventName + "\"" + (updatedCall[0].isEmpty() ? "" : " callType=\"" + updatedCall[0] + "\"")
         + ">" + escape(procedure) + "</Event>";
-      Region current = owner.eventsStart < 0 ? null : eventRegion(xml, owner, eventName);
       if (procedure.isEmpty()) {
         if (current == null) {
           return List.of();
@@ -501,6 +541,8 @@ public final class FormCompositionEdit {
         if (!xml.substring(current.start, current.end).equals(eventXml)) {
           out.add(new XmlGranularPatch.Replacement(current.start, current.end, eventXml));
         }
+      } else if (owner.eventsStart >= 0 && emptyTag(xml, owner.eventsEnd)) {
+        out.add(expand(xml, owner.eventsStart, owner.eventsEnd, "Events", eventXml));
       } else if (owner.eventsStart >= 0) {
         int closing = xml.lastIndexOf("</", owner.eventsEnd - 1);
         String indent = XmlGranularPatch.currentLineIndent(xml, owner.eventsStart) + "\t";
@@ -510,7 +552,7 @@ public final class FormCompositionEdit {
         out.add(newEvents(xml, owner, eventXml));
       }
       return out;
-    }, updated -> requireEvent(updated, itemId, eventName, procedure));
+    }, updated -> requireEvent(updated, itemId, eventName, updatedCall[0], procedure));
   }
 
   /**
@@ -837,6 +879,15 @@ public final class FormCompositionEdit {
     return null;
   }
 
+  private static Optional<XmlGranularPatch.Replacement> localizedChild(
+    String xml, int start, int end, String tag, String value, String after) {
+    Region current = region(xml, start, end, tag);
+    if (current != null) {
+      return FormLocalizedProperty.change(xml, current.start, current.end, value);
+    }
+    return value.isEmpty() ? Optional.empty() : Optional.of(child(xml, start, end, tag, titleXml(tag, value), after));
+  }
+
   /**
    * Заменяет дочерний узел записи или вставляет его: после узла {@code after}, а без него - первым.
    */
@@ -870,10 +921,29 @@ public final class FormCompositionEdit {
     return lineInsertion(xml, at, indent, actionXml);
   }
 
-  private static Region eventRegion(String xml, FormTree.Node owner, String event) {
-    Matcher m = Pattern.compile("<Event name=\"" + Pattern.quote(event) + "\"[^>]*>[^<]*</Event>")
+  private record EventRegion(int start, int end, String callType) {
+  }
+
+  private static EventRegion eventRegion(String xml, FormTree.Node owner, String event, String callType) {
+    Matcher m = Pattern.compile("<Event name=\"" + Pattern.quote(event) + "\"([^>]*)>[^<]*</Event>")
       .matcher(xml).region(owner.eventsStart, owner.eventsEnd);
-    return m.find() ? new Region(m.start(), m.end()) : null;
+    List<EventRegion> alternatives = new ArrayList<>();
+    while (m.find()) {
+      Matcher call = Pattern.compile(" callType=\"([^\"]*)\"").matcher(m.group(1));
+      String type = call.find() ? call.group(1) : "";
+      EventRegion entry = new EventRegion(m.start(), m.end(), type);
+      if (callType.equals(type)) {
+        return entry;
+      }
+      alternatives.add(entry);
+    }
+    if (callType.isEmpty() && alternatives.size() == 1) {
+      return alternatives.getFirst();
+    }
+    if (callType.isEmpty() && alternatives.size() > 1) {
+      throw new IllegalArgumentException("У события " + event + " несколько обработчиков. Укажите вид вызова.");
+    }
+    return null;
   }
 
   private static int eventCount(String xml, FormTree.Node owner) {
@@ -981,7 +1051,7 @@ public final class FormCompositionEdit {
     }
   }
 
-  private static void requireEvent(FormContentDto content, String itemId, String event, String handler) {
+  private static void requireEvent(FormContentDto content, String itemId, String event, String callType, String handler) {
     List<FormEventDto> events;
     if (itemId == null || itemId.isBlank()) {
       events = content.events;
@@ -989,7 +1059,8 @@ public final class FormCompositionEdit {
       FormItemDto item = findItem(content.items, itemId.trim());
       events = item == null ? List.of() : item.events;
     }
-    String written = events.stream().filter(e -> event.equals(e.name)).map(e -> e.handler).findFirst().orElse("");
+    String written = events.stream().filter(e -> event.equals(e.name)
+      && callType.equals(e.callType == null ? "" : e.callType)).map(e -> e.handler).findFirst().orElse("");
     if (!written.equals(handler)) {
       throw new IllegalStateException("После правки обработчик события " + event + " - \"" + written
         + "\", а ожидали \"" + handler + "\".");

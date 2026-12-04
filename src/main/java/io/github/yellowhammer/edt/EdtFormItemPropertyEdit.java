@@ -102,8 +102,10 @@ public final class EdtFormItemPropertyEdit {
     }
     List<Edit> edits = new ArrayList<>();
     try {
+      EdtFormTree.Node root = changes.stream().anyMatch(change -> change.itemId == null)
+          ? EdtFormTree.parse(xml).form : null;
       for (FormItemPropertyChangeDto change : changes) {
-        Edit edit = edit(xml, form, formPackage, model, change);
+        Edit edit = edit(xml, form, root, formPackage, model, change);
         if (edit != null) {
           edits.add(edit);
         }
@@ -128,12 +130,14 @@ public final class EdtFormItemPropertyEdit {
   }
 
   /** Правка одного свойства либо {@code null}, если убирать нечего. */
-  private static Edit edit(String xml, EdtNode form, EPackage formPackage, EdtModel model,
+  private static Edit edit(String xml, EdtNode form, EdtFormTree.Node root, EPackage formPackage, EdtModel model,
       FormItemPropertyChangeDto change) throws XMLStreamException {
-    String itemId = required(change.itemId, "itemId");
+    String itemId = change.itemId == null ? null : required(change.itemId, "itemId");
     String name = required(change.property, "property");
     boolean clearing = change.value == null || change.value.isEmpty();
-    Item item = locate(xml, form, formPackage, model, itemId);
+    Item item = itemId == null
+        ? new Item(form, new Region(root.start, root.end), (EClass) formPackage.getEClassifier("Form"), "Form")
+        : locate(xml, form, formPackage, model, itemId);
     if (item == null) {
       throw new IllegalArgumentException("В форме нет элемента " + itemId);
     }
@@ -180,9 +184,14 @@ public final class EdtFormItemPropertyEdit {
       return new Edit(last.end(), last.end(),
           eol(xml) + indent + element(xml, feature, change.value, indent));
     }
-    int at = insertionPoint(xml, owner, ownerClass, feature.getName());
     String indent = indentOf(xml, owner.start()) + INDENT;
-    return new Edit(at, at, indent + element(xml, feature, change.value, indent) + eol(xml));
+    String line = indent + element(xml, feature, change.value, indent) + eol(xml);
+    if (itemId == null && EdtObjectRegions.emptyTag(xml, owner)) {
+      String tag = xml.substring(owner.start() + 1, owner.end() - 2).split("\\s", 2)[0];
+      return new Edit(owner.end() - 2, owner.end(), ">" + eol(xml) + line + "</" + tag + ">");
+    }
+    int at = insertionPoint(xml, owner, ownerClass, feature.getName());
+    return new Edit(at, at, line);
   }
 
   /** Описания вида ещё нет: оно встаёт в элемент целиком вместе со свойством. */
@@ -384,7 +393,7 @@ public final class EdtFormItemPropertyEdit {
   private static void verify(String patched, List<FormItemPropertyChangeDto> changes) throws IOException {
     EdtNode form = EdtObjectReader.parse(patched);
     for (FormItemPropertyChangeDto change : changes) {
-      EdtNode item = find(form, change.itemId.trim());
+      EdtNode item = change.itemId == null ? form : find(form, change.itemId.trim());
       if (item == null) {
         throw new IllegalStateException("После записи в форме нет элемента " + change.itemId);
       }

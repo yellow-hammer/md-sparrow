@@ -142,6 +142,11 @@ public final class FormItemPropertyDictionary {
     return out;
   }
 
+  /** Имена видов, объявленные схемой версии. */
+  public static java.util.Set<String> itemKinds(SchemaVersion version) {
+    return java.util.Set.copyOf(itemClasses(version).keySet());
+  }
+
   /**
    * Виды элементов формы и их классы модели.
    *

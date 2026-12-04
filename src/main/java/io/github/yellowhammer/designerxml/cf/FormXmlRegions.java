@@ -66,7 +66,12 @@ final class FormXmlRegions {
     "ViewStatusAddition",
     "SearchControlAddition",
     "ChildItems",
-    "Events");
+    "Events",
+    "Attributes",
+    "Commands",
+    "Parameters",
+    "CommandInterface",
+    "BaseForm");
 
   private FormXmlRegions() {
   }
@@ -125,7 +130,9 @@ final class FormXmlRegions {
             childOrder.add(ln);
             continue;
           }
-          if (targetDepth < 0 && item && itemId.equals(idAttribute(r))) {
+          boolean target = itemId == null ? stack.isEmpty() && "Form".equals(ln)
+            : item && itemId.equals(idAttribute(r));
+          if (targetDepth < 0 && target) {
             targetDepth = stack.size();
             start = r.getLocation().getCharacterOffset();
             type = ln;

@@ -30,7 +30,7 @@ package io.github.yellowhammer.designerxml.cf;
  */
 public final class FormItemPropertyChangeDto {
 
-  /** Идентификатор элемента формы: атрибут {@code id}. */
+  /** Идентификатор элемента формы: атрибут {@code id}; не задан - свойства самой формы. */
   public String itemId;
 
   /** Имя узла свойства в XML: {@code Visible}, {@code Title}. */
