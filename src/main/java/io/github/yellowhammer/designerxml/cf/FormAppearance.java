@@ -137,6 +137,16 @@ final class FormAppearance {
     }
   }
 
+  static FormStructuredProperty withDesignerDefaults(FormStructuredProperty value) {
+    if (!"absolute".equals(value.variant())) {
+      return value;
+    }
+    return new FormStructuredProperty(value.variant(), null, null, value.faceName(), value.height(),
+      value.scale() == null ? BigDecimal.valueOf(100) : value.scale(), value.lineHeight(),
+      Boolean.TRUE.equals(value.bold()), Boolean.TRUE.equals(value.italic()),
+      Boolean.TRUE.equals(value.underline()), Boolean.TRUE.equals(value.strikeout()));
+  }
+
   static String element(String xml, String tag, String kind, FormStructuredProperty value) {
     if ("picture".equals(kind)) {
       return "<" + tag + namespace(xml, "xr:Ref") + "><xr:Ref>" + value.pictureReference()
@@ -154,6 +164,7 @@ final class FormAppearance {
       };
       return "<" + tag + namespace(xml, text) + ">" + text + "</" + tag + ">";
     }
+    value = withDesignerDefaults(value);
     String fontKind = switch (value.variant()) {
       case "absolute" -> "Absolute";
       case "auto" -> "AutoFont";

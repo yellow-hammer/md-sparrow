@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -80,7 +81,11 @@ public final class FormItemPropertyEdit {
     String xml = Files.readString(formXml, StandardCharsets.UTF_8);
     Map<String, List<FormItemPropertyDto>> dictionary = FormItemPropertyDictionary.forVersion(version);
     List<XmlGranularPatch.Replacement> replacements = new ArrayList<>();
-    for (FormItemPropertyChangeDto change : changes) {
+    // У поля конфигуратор выгружает цвет текста перед шрифтом, в том числе при вставке обоих узлов.
+    List<FormItemPropertyChangeDto> ordered = changes.stream()
+      .sorted(Comparator.comparing(change -> "Font".equals(change.property)))
+      .toList();
+    for (FormItemPropertyChangeDto change : ordered) {
       replacement(xml, dictionary, change).ifPresent(replacements::add);
     }
     if (replacements.isEmpty()) {
@@ -142,13 +147,21 @@ public final class FormItemPropertyEdit {
     }
     if (itemId == null && "Title".equals(name) && !item.properties().isEmpty()) {
       // Заголовок самой формы конфигуратор выгружает первым, до свойств основного реквизита.
-      int first = item.properties().values().iterator().next().start();
-      String indent = XmlGranularPatch.currentLineIndent(xml, first);
-      int start = xml.substring(first - indent.length(), first).equals(indent) ? first - indent.length() : first;
-      return Optional.of(new XmlGranularPatch.Replacement(start, start,
-        XmlGranularPatch.formatInsertion(xml, indent, elementXml) + XmlGranularPatch.fileEol(xml)));
+      return Optional.of(insertBeforeProperty(xml, item.properties().values().iterator().next(), elementXml));
+    }
+    if ("TextColor".equals(name) && item.properties().containsKey("Font")) {
+      return Optional.of(insertBeforeProperty(xml, item.properties().get("Font"), elementXml));
     }
     return Optional.of(insertion(xml, item, elementXml));
+  }
+
+  private static XmlGranularPatch.Replacement insertBeforeProperty(
+    String xml, MdObjectXmlRegions.Region anchor, String elementXml) {
+    int first = anchor.start();
+    String indent = XmlGranularPatch.currentLineIndent(xml, first);
+    int start = xml.substring(first - indent.length(), first).equals(indent) ? first - indent.length() : first;
+    return new XmlGranularPatch.Replacement(start, start,
+      XmlGranularPatch.formatInsertion(xml, indent, elementXml) + XmlGranularPatch.fileEol(xml));
   }
 
   /** Свойства нет в файле: добавляем узел перед составом элемента, у пустого тега раскрываем сам тег. */
@@ -236,7 +249,7 @@ public final class FormItemPropertyEdit {
       FormStructuredProperty appearance = structured.get(change.property);
       boolean matches;
       if (change.structuredValue != null) {
-        matches = change.structuredValue.equals(appearance);
+        matches = FormAppearance.withDesignerDefaults(change.structuredValue).equals(appearance);
       } else if (appearance != null && change.value != null) {
         matches = appearance.equals(FormAppearance.readColor(change.value));
       } else {

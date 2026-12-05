@@ -94,6 +94,22 @@ class FormItemPropertyEditTest {
   }
 
   @Test
+  void writesAbsoluteFontWithDesignerDefaultsAfterTextColor() throws Exception {
+    Path file = reportForm();
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change("1012", "Font", null)));
+    FormStructuredProperty font = new FormStructuredProperty("absolute", null, null, "Arial",
+      BigDecimal.valueOf(12), null, null, true, null, null, null);
+    FormItemPropertyEdit.apply(file, VERSION, List.of(appearance("Font", font),
+      appearance("TextColor", FormStructuredProperty.color("rgb", "#234567", null))));
+
+    String written = text(file);
+    String fontTag = "<Font faceName=\"Arial\" height=\"12\" bold=\"true\" italic=\"false\" underline=\"false\""
+      + " strikeout=\"false\" kind=\"Absolute\" scale=\"100\"/>";
+    assertThat(written).contains(fontTag);
+    assertThat(written.indexOf("<TextColor>#234567</TextColor>")).isBetween(0, written.indexOf(fontTag) - 1);
+  }
+
+  @Test
   void advertisesAndValidatesTheFieldsOfTheSelectedDesignerVersion() throws Exception {
     Path file = reportForm();
     String before = text(file);
