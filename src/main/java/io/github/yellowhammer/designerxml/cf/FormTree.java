@@ -46,7 +46,7 @@ final class FormTree {
   /** Узлы, которые платформа держит рядом с {@code ChildItems}, а не внутри него. */
   static final Set<String> ATTACHED = Set.of(
     "ContextMenu", "AutoCommandBar", "ExtendedTooltip",
-    "SearchStringAddition", "ViewStatusAddition", "SearchControlAddition");
+    "SearchStringAddition", "ViewStatusAddition", "SearchControlAddition", "SelectedItemsActionsPanel", "RowActionsPanel");
 
   /** Элемент формы или сама форма. */
   static final class Node {
@@ -121,6 +121,7 @@ final class FormTree {
   }
 
   final Node form;
+  FormTree baseForm;
   final List<Node> all = new ArrayList<>();
   /** Реквизиты формы в порядке файла. */
   final List<Entry> attributes = new ArrayList<>();
@@ -144,6 +145,36 @@ final class FormTree {
     this.form = form;
   }
 
+  /** Конец самостоятельной разметки формы. Вложенная сохранённая форма завершает выгрузку расширения. */
+  int editableEnd() {
+    return baseForm == null ? form.end : baseForm.form.start;
+  }
+
+  void verifyBaseUnchanged(String xml, FormTree updatedTree, String updated) {
+    if (baseForm == null) {
+      return;
+    }
+    Node before = baseForm.form;
+    Node after = updatedTree.baseForm == null ? null : updatedTree.baseForm.form;
+    int length = before.end - before.start;
+    if (after == null || after.end - after.start != length
+        || !xml.regionMatches(before.start, updated, after.start, length)) {
+      throw new IllegalStateException("Правка затрагивает сохранённую форму BaseForm.");
+    }
+  }
+
+  /** Удаление группы не должно заодно удалять перемещённые в неё заимствованные элементы. */
+  void ensureRemovable(Node node) {
+    if (baseForm != null) {
+      for (Node child : node.subtree()) {
+        if (child.id != null && baseForm.item(child.id) != null) {
+          throw new IllegalArgumentException("Нельзя удалить заимствованный элемент " + child.name
+            + ". Чтобы скрыть элемент, измените его доступность.");
+        }
+      }
+    }
+  }
+
   /** Элемент с заданным идентификатором среди элементов формы (не служебных), иначе {@code null}. */
   Node item(String id) {
     for (Node node : all) {
@@ -156,7 +187,7 @@ final class FormTree {
 
   /** Наибольший номер элемента формы; у корневой командной панели он отрицательный и не в счёт. */
   int maxId() {
-    int max = 0;
+    int max = baseForm == null ? 0 : baseForm.maxId();
     for (Node node : all) {
       if (node.id != null && !node.id.isEmpty()) {
         try {
@@ -206,6 +237,10 @@ final class FormTree {
     if (!"Form".equals(root)) {
       throw new IllegalArgumentException("Файл не содержимое формы: корень " + root);
     }
+    return parseRoot(xml, r, root);
+  }
+
+  private static FormTree parseRoot(String xml, XMLStreamReader r, String root) throws XMLStreamException {
     FormTree tree = new FormTree(new Node(root, null, null, r.getLocation().getCharacterOffset(), null, false));
     tree.all.add(tree.form);
     Deque<Frame> stack = new ArrayDeque<>();
@@ -216,6 +251,10 @@ final class FormTree {
         String local = r.getLocalName();
         int offset = r.getLocation().getCharacterOffset();
         Frame parent = stack.peek();
+        if (stack.size() == 1 && "Form".equals(root) && "BaseForm".equals(local)) {
+          tree.baseForm = parseRoot(xml, r, local);
+          continue;
+        }
         Node node = null;
         Entry entry = null;
         if (rootChild(stack, "Attributes") && "Attribute".equals(local)) {

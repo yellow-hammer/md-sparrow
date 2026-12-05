@@ -60,6 +60,7 @@ import io.github.yellowhammer.designerxml.cf.ConfigurationPropertiesEdit;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary;
+import io.github.yellowhammer.designerxml.cf.FormItemKind;
 import io.github.yellowhammer.designerxml.cf.FormContentRead;
 import io.github.yellowhammer.designerxml.cf.GoldenScaffold;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesEdit;
@@ -72,6 +73,7 @@ import io.github.yellowhammer.edt.EdtConfigurationProperties;
 import io.github.yellowhammer.edt.EdtExchangePlanContent;
 import io.github.yellowhammer.edt.EdtFormContent;
 import io.github.yellowhammer.edt.EdtFormItemProperties;
+import io.github.yellowhammer.edt.EdtFormItemStructureEdit;
 import io.github.yellowhammer.edt.EdtSubsystemCommandInterface;
 import io.github.yellowhammer.edt.EdtLayout;
 import io.github.yellowhammer.designerxml.cf.AdoptedStates;
@@ -193,6 +195,7 @@ final class ReadJsonCmd implements Callable<Integer> {
     "external-artifact-properties-get",
     "cf-form-content-get",
     "cf-form-item-properties",
+    "cf-form-item-kinds",
     "cf-form-standard-commands",
     "cf-dcs-info",
     "cf-dcs-settings-info",
@@ -402,8 +405,15 @@ final class ReadJsonCmd implements Callable<Integer> {
       case "cf-form-item-properties": {
         // Без версии формата палитру спрашивают для формы EDT: свойства у неё свои
         return gson.toJson(p.schemaVersion == null || p.schemaVersion.isBlank()
-          ? EdtFormItemProperties.all(EdtModel.bundled())
+          ? p.formXml == null || p.formXml.isBlank()
+            ? EdtFormItemProperties.all(EdtModel.bundled())
+            : EdtFormItemProperties.all(EdtModel.bundled(), p.reqPath(p.formXml, "formXml"))
           : FormItemPropertyDictionary.forVersion(p.version()));
+      }
+      case "cf-form-item-kinds": {
+        return gson.toJson(EdtLayout.isFormFile(p.formXml)
+          ? EdtFormItemStructureEdit.itemKinds(p.reqPath(p.formXml, "formXml"), EdtModel.bundled())
+          : FormItemKind.available(p.version(), null));
       }
       case "cf-form-standard-commands": {
         return gson.toJson(StandardCommandLabels.dto());

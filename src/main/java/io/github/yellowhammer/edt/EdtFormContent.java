@@ -32,11 +32,15 @@ import org.eclipse.emf.ecore.EEnumLiteral;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.FormAttributeDto;
+import io.github.yellowhammer.designerxml.cf.FormDynamicListDto;
 import io.github.yellowhammer.designerxml.cf.FormCommandDto;
+import io.github.yellowhammer.designerxml.cf.FormCommandInterface;
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormEventDto;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
+import io.github.yellowhammer.designerxml.cf.FormItemKind;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary;
+import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary.FormItemPropertyDto;
 import io.github.yellowhammer.designerxml.cf.FormParameterDto;
 import io.github.yellowhammer.designerxml.cf.MdTypeDescriptionDto;
@@ -88,12 +92,13 @@ public final class EdtFormContent {
   public static FormContentDto read(EdtNode form, EdtModel model) {
     FormContentDto dto = new FormContentDto();
     dto.title = EdtPropertyValues.localized(form, "title");
-    dto.properties = scalars(form, FormItemPropertyDictionary.FORM_KIND);
+    dto.properties = properties(form, FormItemPropertyDictionary.FORM_KIND, dto.structuredProperties);
     dto.items = items(form, model);
     dto.attributes = attributes(form, model);
     dto.commands = commands(form);
     dto.parameters = parameters(form, model);
     dto.events = events(form);
+    dto.commandInterface = FormCommandInterface.readEdt(form);
     return dto;
   }
 
@@ -103,23 +108,33 @@ public final class EdtFormContent {
    * Свойств, которых у конфигуратора нет, панель не показывает, поэтому и
    * читать их незачем.
    */
-  private static java.util.Map<String, String> scalars(EdtNode node, String kind) {
+  private static java.util.Map<String, String> properties(EdtNode node, String kind,
+      java.util.Map<String, FormStructuredProperty> structured) {
     java.util.Map<String, String> properties = new java.util.LinkedHashMap<>();
-    collectScalars(node, kind, properties);
+    collectProperties(node, kind, properties, structured);
     // Свойства вида элемента лежат в его описании, а конфигуратор пишет их вровень с остальными
     for (EdtNode info : node.list(EXT_INFO)) {
-      collectScalars(info, kind, properties);
+      collectProperties(info, kind, properties, structured);
     }
     return properties;
   }
 
-  private static void collectScalars(EdtNode node, String kind, java.util.Map<String, String> properties) {
+  private static void collectProperties(EdtNode node, String kind, java.util.Map<String, String> properties,
+      java.util.Map<String, FormStructuredProperty> structured) {
     for (EdtNode child : node.children()) {
-      if (!child.children().isEmpty() || child.value().isEmpty()) {
+      FormItemPropertyDto designer = EdtFormPropertyNames.property(kind, child.kind());
+      if (designer == null) {
         continue;
       }
-      FormItemPropertyDto designer = EdtFormPropertyNames.property(kind, child.kind());
-      if (designer != null) {
+      if (FormStructuredProperty.supportedKind(designer.kind)) {
+        FormStructuredProperty value = EdtFormAppearance.read(child);
+        if (value == null && "picture".equals(designer.kind)) {
+          value = FormStructuredProperty.picture(null);
+        }
+        if (value != null) {
+          structured.putIfAbsent(designer.name, value);
+        }
+      } else if (child.children().isEmpty() && !child.value().isEmpty()) {
         properties.putIfAbsent(designer.name, EdtFormPropertyNames.value(designer, child.value()));
       }
     }
@@ -142,7 +157,9 @@ public final class EdtFormContent {
       "contextMenu",
       "searchStringAddition",
       "viewStatusAddition",
-      "searchControlAddition");
+      "searchControlAddition",
+      "selectedItemsActionsPanel",
+      "rowActionsPanel");
 
   /** Элементы формы вместе с вложенными. */
   private static List<FormItemDto> items(EdtNode owner, EdtModel model) {
@@ -159,10 +176,14 @@ public final class EdtFormContent {
   private static FormItemDto item(EdtNode node, String container, EdtModel model) {
     FormItemDto item = new FormItemDto();
     item.type = kindOf(node, container, model);
+    item.attached = !"items".equals(container);
     item.name = node.name();
     item.id = node.property("id");
     item.title = EdtPropertyValues.localized(node, "title");
     item.dataPath = dataPath(node);
+    if (FormItemKind.additionType(item.type) != null) {
+      item.additionSource = node.property("source");
+    }
     item.group = node.property("group");
     item.showTitle = node.property("showTitle");
     item.titleLocation = node.property("titleLocation");
@@ -171,7 +192,7 @@ public final class EdtFormContent {
     item.enabled = flag(node, "enabled");
     item.readOnly = flag(node, "readOnly");
     item.width = node.property("width");
-    item.properties = scalars(node, item.type);
+    item.properties = properties(node, item.type, item.structuredProperties);
     item.events = events(node);
     item.items = items(node, model);
     return item;
@@ -246,12 +267,16 @@ public final class EdtFormContent {
         attribute.columns.add(dto);
       }
       attribute.main = Boolean.parseBoolean(node.property("main"));
-      // У динамического списка основная таблица лежит в описании его вида
-      attribute.mainTable = node.list("extInfo").stream()
-          .map(info -> info.property("mainTable"))
-          .filter(table -> !table.isEmpty())
-          .findFirst()
-          .orElse("");
+      attribute.savedData = Boolean.parseBoolean(node.property("savedData"));
+      if (FormDynamicListDto.in(attribute.type)) {
+        attribute.dynamicList = node.list("extInfo").stream()
+            .filter(info -> info.attributes().getOrDefault("xsi:type", "").endsWith(":DynamicListExtInfo"))
+            .findFirst()
+            .map(info -> FormDynamicListDto.read(info.property("mainTable"),
+                flag(info, "customQuery"), info.property("queryText"), Boolean.TRUE.equals(flag(info, "dynamicDataRead"))))
+            .orElseGet(FormDynamicListDto::defaults);
+        attribute.mainTable = attribute.dynamicList.mainTable();
+      }
       attributes.add(attribute);
     }
     return attributes;
@@ -264,6 +289,7 @@ public final class EdtFormContent {
       FormCommandDto command = new FormCommandDto();
       command.name = node.name();
       command.title = EdtPropertyValues.localized(node, "title");
+      command.toolTip = EdtPropertyValues.localized(node, "toolTip");
       command.action = action(node);
       commands.add(command);
     }
@@ -299,7 +325,12 @@ public final class EdtFormContent {
       event.name = node.property("event");
       event.handler = node.property("name");
       String callType = node.property("callType");
-      event.callType = callType.isEmpty() ? null : callType;
+      if (callType.isEmpty()) {
+        String type = node.attributes().getOrDefault("xsi:type", "").replaceFirst("^.*:", "");
+        event.callType = "EventHandlerExtension".equals(type) ? "Before" : null;
+      } else {
+        event.callType = callType;
+      }
       events.add(event);
     }
     return events;

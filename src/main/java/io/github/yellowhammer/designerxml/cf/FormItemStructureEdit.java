@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -52,10 +53,6 @@ import java.util.regex.Pattern;
  */
 public final class FormItemStructureEdit {
 
-  /** Виды элементов, в которые вкладываются другие элементы. */
-  private static final Set<String> CONTAINERS = Set.of("UsualGroup", "Page", "Pages", "Table", "ColumnGroup");
-  /** Виды, которые не бывают колонками таблицы. */
-  private static final Set<String> NOT_COLUMNS = Set.of("UsualGroup", "Page", "Pages", "Table");
   /** Вид элемента по ключу описания. */
   private static final Map<String, String> KIND_TYPES = Map.of(
     "input", "InputField", "check", "CheckBoxField", "label", "LabelDecoration",
@@ -67,13 +64,16 @@ public final class FormItemStructureEdit {
   private static final List<String> SERVICE_SUFFIXES = List.of(
     "РасширеннаяПодсказка", "КонтекстноеМеню", "КоманднаяПанель",
     "СтрокаПоиска", "СостояниеПросмотра", "УправлениеПоиском",
-    "ExtendedTooltip", "ContextMenu", "CommandBar", "SearchString", "ViewStatus", "SearchControl");
+    "ПанельДействийСтроки", "ПанельДействийВыделенныхСтрок",
+    "ExtendedTooltip", "ContextMenu", "CommandBar", "SearchString", "ViewStatus", "SearchControl",
+    "RowActionsPanel", "SelectedItemsActionsPanel");
+  private static final Pattern ADDITION_SOURCE = Pattern.compile("(<AdditionSource>\\s*<Item>)([^<]*)(</Item>)");
   /**
    * Ссылки на элемент по имени: источник дополнения таблицы, группа пользовательских настроек,
    * таблица команды. Поля отбора условного оформления формы ищутся отдельно.
    */
   private static final List<Pattern> REFERENCES = List.of(
-    Pattern.compile("(<AdditionSource>\\s*<Item>)([^<]*)(</Item>)"),
+    ADDITION_SOURCE,
     Pattern.compile("(<UserSettingsGroup>)([^<]*)(</UserSettingsGroup>)"),
     Pattern.compile("(<AssociatedTableElementId\\b[^>]*>)([^<]*)(</AssociatedTableElementId>)"));
   private static final Pattern SELECTION = Pattern.compile(
@@ -102,7 +102,8 @@ public final class FormItemStructureEdit {
     String[] created = new String[1];
     edit(formXml, version, (xml, tree) -> {
       FormTree.Node parent = parent(tree, parentId);
-      checkPlacement(parent, KIND_TYPES.get(item.kind()));
+      checkTreePlacement(parent.type, item, FormItemPropertyDictionary.itemKinds(version));
+      checkAdditionSources(List.of(item), name -> hasTable(tree, name));
       Set<String> names = new HashSet<>();
       collectNames(item, names);
       for (String name : names) {
@@ -114,8 +115,11 @@ public final class FormItemStructureEdit {
       created[0] = String.valueOf(tree.maxId() + 1);
       String eol = XmlLines.newline(xml);
       Insertion at = insertion(xml, tree, parent, beforeId);
+      if (item.hasBoundTable()) {
+        item.resolveDynamicLists(FormContentRead.read(xml.getBytes(StandardCharsets.UTF_8), version).attributes);
+      }
       StringBuilder block = new StringBuilder();
-      FormScaffold.appendItem(block, item, version, ids, at.depth, eol);
+      FormScaffold.appendItem(block, item, version, ids, at.depth, eol, parent.type);
       return List.of(at.replacement(block.toString()));
     }, updated -> requireItem(updated, created[0]));
     return created[0];
@@ -129,6 +133,7 @@ public final class FormItemStructureEdit {
   public static void delete(Path formXml, SchemaVersion version, String itemId) throws IOException, JAXBException {
     edit(formXml, version, (xml, tree) -> {
       FormTree.Node node = ownItem(tree, itemId);
+      tree.ensureRemovable(node);
       Set<String> names = new HashSet<>();
       node.subtree().forEach(n -> names.add(n.name));
       for (Reference reference : references(xml, tree)) {
@@ -220,12 +225,55 @@ public final class FormItemStructureEdit {
     throws IOException, JAXBException {
     String path = required(dataPath, "dataPath").trim();
     FormContentDto content = FormContentRead.read(formXml, version);
+    FormItemDto selected = find(content.items, required(itemId, "itemId"));
+    String additionType = selected == null ? null : FormItemKind.additionType(selected.type);
+    if (additionType != null) {
+      bindAddition(formXml, version, itemId, path, additionType);
+      return;
+    }
     checkDataPath(content.attributes, path, (kind, name) -> objectOf(formXml, version, kind, name));
     FormItemPropertyChangeDto change = new FormItemPropertyChangeDto();
     change.itemId = required(itemId, "itemId");
     change.property = "DataPath";
     change.value = path;
     FormItemPropertyEdit.apply(formXml, version, List.of(change));
+  }
+
+  private static void bindAddition(Path formXml, SchemaVersion version, String itemId, String table, String type)
+    throws IOException, JAXBException {
+    edit(formXml, version, (xml, tree) -> {
+      FormTree.Node node = ownItem(tree, itemId);
+      if (!hasTable(tree, table)) {
+        throw new IllegalArgumentException("В форме нет таблицы " + table + ".");
+      }
+      Matcher source = ADDITION_SOURCE.matcher(xml).region(node.start, node.end);
+      if (source.find()) {
+        return List.of(new XmlGranularPatch.Replacement(source.start(2), source.end(2), ScaffoldPropertyEdit.escape(table)));
+      }
+      StringBuilder block = new StringBuilder();
+      String eol = XmlLines.newline(xml);
+      String tabs = "\t".repeat(indent(xml, node.start));
+      FormScaffold.appendAdditionSource(block, table, type, tabs + "\t", eol);
+      int tagEnd = FormXmlRegions.startTagEnd(xml, node.start);
+      if (xml.charAt(tagEnd - 1) == '/') {
+        return List.of(new XmlGranularPatch.Replacement(tagEnd - 1, tagEnd + 1,
+          ">" + eol + block + tabs + "</" + node.type + ">"));
+      }
+      int at = lineEnd(xml, tagEnd + 1);
+      if (xml.substring(tagEnd + 1, at).isBlank() && at < node.end) {
+        return List.of(new XmlGranularPatch.Replacement(at, at, block.toString()));
+      }
+      return List.of(new XmlGranularPatch.Replacement(tagEnd + 1, tagEnd + 1, eol + block + tabs));
+    }, updated -> {
+      FormItemDto item = find(updated.items, itemId);
+      if (item == null || !table.equals(item.additionSource)) {
+        throw new IllegalStateException("После правки у дополнения другой источник.");
+      }
+    });
+  }
+
+  private static boolean hasTable(FormTree tree, String name) {
+    return tree.all.stream().anyMatch(node -> "Table".equals(node.type) && name.equals(node.name));
   }
 
   // ---------- общее ----------
@@ -252,7 +300,8 @@ public final class FormItemStructureEdit {
     SupportRules.ensureEditable(formXml);
     ConfigurationLanguage.with(formXml, () -> {
       String xml = Files.readString(formXml, StandardCharsets.UTF_8);
-      List<XmlGranularPatch.Replacement> replacements = change.replacements(xml, FormTree.parse(xml));
+      FormTree tree = FormTree.parse(xml);
+      List<XmlGranularPatch.Replacement> replacements = change.replacements(xml, tree);
       if (replacements.isEmpty()) {
         return null;
       }
@@ -264,7 +313,7 @@ public final class FormItemStructureEdit {
         }
         read = FormContentRead.read(updated.getBytes(StandardCharsets.UTF_8), version);
       }
-      FormTree.parse(updated);
+      tree.verifyBaseUnchanged(xml, FormTree.parse(updated), updated);
       check.verify(read);
       Files.writeString(formXml, updated, StandardCharsets.UTF_8);
       return null;
@@ -276,10 +325,10 @@ public final class FormItemStructureEdit {
       return tree.form;
     }
     FormTree.Node parent = tree.item(parentId.trim());
-    if (parent == null || parent.attached) {
+    if (parent == null) {
       throw new IllegalArgumentException("В форме нет элемента с номером " + parentId + ".");
     }
-    if (!CONTAINERS.contains(parent.type)) {
+    if (!container(parent.type)) {
       throw new IllegalArgumentException("Элемент " + parent.name + " (" + parent.type + ") не содержит элементов.");
     }
     return parent;
@@ -308,17 +357,7 @@ public final class FormItemStructureEdit {
    * @param type       вид размещаемого элемента
    */
   public static void checkPlacement(String parentType, String parentName, String type) {
-    boolean ok;
-    if ("Pages".equals(parentType)) {
-      ok = "Page".equals(type);
-    } else if ("Page".equals(type)) {
-      ok = false;
-    } else if ("Table".equals(parentType) || "ColumnGroup".equals(parentType)) {
-      ok = !NOT_COLUMNS.contains(type);
-    } else {
-      ok = true;
-    }
-    if (!ok) {
+    if (!FormItemKind.fits(type, parentType)) {
       throw new IllegalArgumentException("Элемент вида " + type + " не размещается в "
         + (parentType == null ? "форме" : parentType + " " + parentName) + ".");
     }
@@ -329,9 +368,53 @@ public final class FormItemStructureEdit {
     return KIND_TYPES.get(kind);
   }
 
+  /** Ключ старого описания для элементов с эталонами, иначе имя вида. */
+  static String legacyKind(String type) {
+    return KIND_TYPES.entrySet().stream().filter(entry -> entry.getValue().equals(type))
+      .map(Map.Entry::getKey).findFirst().orElse(type);
+  }
+
+  /** Проверяет допустимость каждого узла нового поддерева в целевой версии. */
+  public static void checkTreePlacement(String parentType, FormScaffold.FormItemDef item, Set<String> supported) {
+    if (!supported.contains(item.type())) {
+      throw new IllegalArgumentException("В этой версии формата нет элемента " + item.type() + ".");
+    }
+    checkPlacement(parentType, null, item.type());
+    if (!item.items().isEmpty() && !container(item.type())) {
+      throw new IllegalArgumentException("Элемент " + item.name() + " не содержит элементов.");
+    }
+    item.items().forEach(child -> checkTreePlacement(item.type(), child, supported));
+  }
+
+  /** Источник дополнения может быть уже в форме или создаваться в этом же поддереве. */
+  public static void checkAdditionSources(List<FormScaffold.FormItemDef> items, Predicate<String> existingTable) {
+    Set<String> tables = new HashSet<>();
+    List<FormScaffold.FormItemDef> additions = new ArrayList<>();
+    collectAdditionSources(items, tables, additions);
+    for (FormScaffold.FormItemDef addition : additions) {
+      String table = addition.additionSource();
+      if (table == null || !tables.contains(table) && !existingTable.test(table)) {
+        throw new IllegalArgumentException("У дополнения " + addition.name() + " источником должна быть таблица формы.");
+      }
+    }
+  }
+
+  private static void collectAdditionSources(List<FormScaffold.FormItemDef> items, Set<String> tables,
+    List<FormScaffold.FormItemDef> additions) {
+    for (FormScaffold.FormItemDef item : items) {
+      if ("Table".equals(item.type())) {
+        tables.add(item.name());
+      }
+      if (FormItemKind.additionType(item.type()) != null) {
+        additions.add(item);
+      }
+      collectAdditionSources(item.items(), tables, additions);
+    }
+  }
+
   /** Может ли элемент этого вида содержать другие элементы. */
   public static boolean container(String type) {
-    return CONTAINERS.contains(type);
+    return FormItemKind.container(type);
   }
 
   /** Имена элемента и вложенных в описании; повтор имени - отказ. */
@@ -388,7 +471,7 @@ public final class FormItemStructureEdit {
   private static List<Reference> references(String xml, FormTree tree) {
     List<Reference> out = new ArrayList<>();
     for (Pattern pattern : REFERENCES) {
-      Matcher m = pattern.matcher(xml);
+      Matcher m = pattern.matcher(xml).region(0, tree.editableEnd());
       while (m.find()) {
         out.add(new Reference(tag(m.group(1)), m.group(2).trim(), m.start(2), m.end(2)));
       }
@@ -417,9 +500,13 @@ public final class FormItemStructureEdit {
   // ---------- текст ----------
 
   /** Место нового элемента: замена и отступ элемента в табуляциях. */
-  private record Insertion(int at, int depth, String prefix, String suffix) {
+  private record Insertion(int at, int end, int depth, String prefix, String suffix) {
+    Insertion(int at, int depth, String prefix, String suffix) {
+      this(at, at, depth, prefix, suffix);
+    }
+
     XmlGranularPatch.Replacement replacement(String block) {
-      return new XmlGranularPatch.Replacement(at, at, prefix + block + suffix);
+      return new XmlGranularPatch.Replacement(at, end, prefix + block + suffix);
     }
   }
 
@@ -451,7 +538,11 @@ public final class FormItemStructureEdit {
     } else {
       // У элемента вложенные элементы - последний узел
       if (xml.charAt(parent.end - 2) == '/') {
-        throw new IllegalArgumentException("Элемент " + parent.name + " записан пустым тегом.");
+        String ownerIndent = "\t".repeat(indent(xml, parent.start));
+        String childIndent = ownerIndent + "\t";
+        return new Insertion(parent.end - 2, parent.end, ownerIndent.length() + 2,
+          ">" + eol + childIndent + "<ChildItems>" + eol,
+          childIndent + "</ChildItems>" + eol + ownerIndent + "</" + parent.type + ">");
       }
       int closing = xml.lastIndexOf("</", parent.end - 1);
       at = lineStart(xml, closing);

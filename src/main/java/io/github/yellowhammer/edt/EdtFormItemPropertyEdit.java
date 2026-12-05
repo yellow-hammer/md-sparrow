@@ -29,8 +29,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 import javax.xml.stream.XMLStreamException;
 
@@ -43,6 +45,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyChangeDto;
+import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
+import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.edt.EdtObjectReader.EdtNode;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 
@@ -75,6 +79,7 @@ public final class EdtFormItemPropertyEdit {
    */
   public static void apply(Path formFile, EdtModel model, List<FormItemPropertyChangeDto> changes)
       throws IOException {
+    EdtAdoptedForms.ensureEditable(formFile);
     EdtOrdinaryForms.refuse(formFile);
     try {
       ConfigurationLanguage.with(formFile, () -> {
@@ -95,26 +100,34 @@ public final class EdtFormItemPropertyEdit {
       return;
     }
     String xml = Files.readString(formFile, StandardCharsets.UTF_8);
-    EdtNode form = EdtObjectReader.parse(xml);
     EPackage formPackage = model.packageOf(FORM);
     if (formPackage == null) {
       throw new IllegalStateException("В сборке нет метамодели формы EDT.");
     }
-    List<Edit> edits = new ArrayList<>();
+    String patched = xml;
+    Set<PropertyKey> touched = new HashSet<>();
+    SchemaVersion version = EdtFormItemStructureEdit.schemaVersion(formFile);
     try {
       for (FormItemPropertyChangeDto change : changes) {
-        Edit edit = edit(xml, form, formPackage, model, change);
+        String id = change.itemId == null ? null : required(change.itemId, "itemId");
+        String property = required(change.property, "property").toLowerCase(Locale.ROOT);
+        if (!touched.add(new PropertyKey(id, property))) {
+          throw new IllegalArgumentException("В одном вызове две правки одного свойства");
+        }
+        // Первая правка может создать extInfo, куда должна попасть следующая.
+        EdtNode form = EdtObjectReader.parse(patched);
+        EdtFormTree.Node root = id == null ? EdtFormTree.parse(patched).form : null;
+        Edit edit = edit(patched, form, root, formPackage, model, version, change);
         if (edit != null) {
-          edits.add(edit);
+          patched = patched.substring(0, edit.start()) + edit.text() + patched.substring(edit.end());
         }
       }
     } catch (XMLStreamException error) {
       throw new IOException("Не удалось разобрать форму: " + formFile, error);
     }
-    if (edits.isEmpty()) {
+    if (patched.equals(xml)) {
       return;
     }
-    String patched = patched(xml, edits);
     verify(patched, changes);
     Files.writeString(formFile, patched, StandardCharsets.UTF_8);
   }
@@ -123,35 +136,51 @@ public final class EdtFormItemPropertyEdit {
   private record Edit(int start, int end, String text) {
   }
 
+  private record PropertyKey(String id, String property) {
+  }
+
   /** Элемент формы: узел разбора, его границы, класс метамодели и вид в записи конфигуратора. */
   private record Item(EdtNode node, Region region, EClass eClass, String kind) {
   }
 
   /** Правка одного свойства либо {@code null}, если убирать нечего. */
-  private static Edit edit(String xml, EdtNode form, EPackage formPackage, EdtModel model,
-      FormItemPropertyChangeDto change) throws XMLStreamException {
-    String itemId = required(change.itemId, "itemId");
+  private static Edit edit(String xml, EdtNode form, EdtFormTree.Node root, EPackage formPackage, EdtModel model,
+      SchemaVersion version, FormItemPropertyChangeDto change) throws XMLStreamException {
+    String itemId = change.itemId == null ? null : required(change.itemId, "itemId");
     String name = required(change.property, "property");
-    boolean clearing = change.value == null || change.value.isEmpty();
-    Item item = locate(xml, form, formPackage, model, itemId);
+    boolean clearing = change.clearing();
+    Item item = itemId == null
+        ? new Item(form, new Region(root.start, root.end), (EClass) formPackage.getEClassifier("Form"), "Form")
+        : locate(xml, form, formPackage, model, itemId);
     if (item == null) {
       throw new IllegalArgumentException("В форме нет элемента " + itemId);
     }
     Region owner = item.region();
     EClass ownerClass = item.eClass();
     EStructuralFeature feature = feature(ownerClass, name);
+    EClass extInfo = null;
     if (feature == null) {
-      EClass extInfo = extInfoClass(item, formPackage);
+      extInfo = extInfoClass(item, formPackage);
       feature = feature(extInfo, name);
       if (feature == null) {
         throw new IllegalArgumentException("У вида элемента " + item.kind() + " нет свойства " + name);
       }
+    }
+    String appearance = EdtFormAppearance.kind(feature);
+    if (!clearing && (appearance == null ? change.structuredValue != null
+        : change.structuredValue == null || change.value != null)) {
+      throw new IllegalArgumentException("Свойство " + name + " не принимает значение такого вида.");
+    }
+    if (change.structuredValue != null) {
+      EdtFormAppearance.validated(change.structuredValue, appearance, version);
+    }
+    if (extInfo != null) {
       Region info = first(EdtObjectRegions.nested(xml, item.region(), EdtFormContent.EXT_INFO));
       if (!info.found()) {
-        return clearing ? null : newExtInfo(xml, item, extInfo, feature, change.value);
+        return clearing ? null : newExtInfo(xml, item, extInfo, feature, change);
       }
       if (EdtObjectRegions.emptyTag(xml, info)) {
-        return clearing ? null : expandedExtInfo(xml, info, feature, change.value);
+        return clearing ? null : expandedExtInfo(xml, info, feature, change);
       }
       owner = info;
       ownerClass = extInfo;
@@ -165,45 +194,62 @@ public final class EdtFormItemPropertyEdit {
       return current.found() ? removal(xml, current) : null;
     }
     if (current.found()) {
+      if ("picture".equals(appearance)) {
+        PropertyNode property = propertyNode(item.node(), name);
+        FormStructuredProperty picture = property == null ? null : EdtFormAppearance.read(property.node());
+        Region ref = first(EdtObjectRegions.nested(xml, current, "picture"));
+        if (picture == null || "unsupported".equals(picture.variant()) || !ref.found()) {
+          throw new IllegalArgumentException("Свойство содержит картинку без поддерживаемой ссылки.");
+        }
+        int contentStart = xml.indexOf('>', ref.start()) + 1;
+        int contentEnd = xml.lastIndexOf("</", ref.end() - 1);
+        return new Edit(contentStart, contentEnd, change.structuredValue.pictureReference());
+      }
       Region value = localized
           ? EdtObjectRegions.childRegion(xml, current, "value")
           : EdtObjectRegions.MISSING;
       return value.found()
           ? new Edit(value.start(), value.end(), "<value>" + escape(change.value) + "</value>")
           : new Edit(current.start(), current.end(),
-              element(xml, feature, change.value, indentOf(xml, current.start())));
+              element(xml, feature, change, indentOf(xml, current.start())));
     }
     if (localized && !written.isEmpty()) {
       // Языка ещё нет: запись встаёт за одноимёнными, как их пишет сама 1С:EDT
       Region last = written.get(written.size() - 1);
       String indent = indentOf(xml, last.start());
       return new Edit(last.end(), last.end(),
-          eol(xml) + indent + element(xml, feature, change.value, indent));
+          eol(xml) + indent + element(xml, feature, change, indent));
+    }
+    String indent = indentOf(xml, owner.start()) + INDENT;
+    String line = indent + element(xml, feature, change, indent) + eol(xml);
+    if (itemId == null && EdtObjectRegions.emptyTag(xml, owner)) {
+      String tag = xml.substring(owner.start() + 1, owner.end() - 2).split("\\s", 2)[0];
+      return new Edit(owner.end() - 2, owner.end(), ">" + eol(xml) + line + "</" + tag + ">");
     }
     int at = insertionPoint(xml, owner, ownerClass, feature.getName());
-    String indent = indentOf(xml, owner.start()) + INDENT;
-    return new Edit(at, at, indent + element(xml, feature, change.value, indent) + eol(xml));
+    return new Edit(at, at, line);
   }
 
   /** Описания вида ещё нет: оно встаёт в элемент целиком вместе со свойством. */
-  private static Edit newExtInfo(String xml, Item item, EClass extInfo, EStructuralFeature feature, String value)
+  private static Edit newExtInfo(String xml, Item item, EClass extInfo, EStructuralFeature feature,
+      FormItemPropertyChangeDto change)
       throws XMLStreamException {
     String indent = indentOf(xml, item.region().start()) + INDENT;
     String eol = eol(xml);
     String block = indent + "<" + EdtFormContent.EXT_INFO + " xsi:type=\"" + TYPE_PREFIX + extInfo.getName() + "\">" + eol
-        + indent + INDENT + element(xml, feature, value, indent + INDENT) + eol
+        + indent + INDENT + element(xml, feature, change, indent + INDENT) + eol
         + indent + "</" + EdtFormContent.EXT_INFO + ">" + eol;
     int at = insertionPoint(xml, item.region(), item.eClass(), EdtFormContent.EXT_INFO);
     return new Edit(at, at, block);
   }
 
   /** Описание записано пустым тегом: раскрывается, чтобы вместить свойство. */
-  private static Edit expandedExtInfo(String xml, Region info, EStructuralFeature feature, String value) {
+  private static Edit expandedExtInfo(String xml, Region info, EStructuralFeature feature, FormItemPropertyChangeDto change) {
     String indent = indentOf(xml, info.start());
     String eol = eol(xml);
     String openTag = xml.substring(info.start(), info.end() - 2) + ">";
     String block = openTag + eol
-        + indent + INDENT + element(xml, feature, value, indent + INDENT) + eol
+        + indent + INDENT + element(xml, feature, change, indent + INDENT) + eol
         + indent + "</" + EdtFormContent.EXT_INFO + ">";
     return new Edit(info.start(), info.end(), block);
   }
@@ -281,7 +327,8 @@ public final class EdtFormItemPropertyEdit {
     }
     for (EStructuralFeature feature : eClass.getEAllStructuralFeatures()) {
       boolean localized = LOCAL_STRING.equals(feature.getEType().getName());
-      if (feature.isTransient() || (!localized && (feature.isMany() || feature instanceof EReference))) {
+      if (feature.isTransient() || (!localized && feature.isMany())
+          || (!localized && feature instanceof EReference && EdtFormAppearance.kind(feature) == null)) {
         continue;
       }
       if (feature.getName().equalsIgnoreCase(name)) {
@@ -311,8 +358,12 @@ public final class EdtFormItemPropertyEdit {
   }
 
   /** Разметка свойства в записи EDT. */
-  private static String element(String xml, EStructuralFeature feature, String value, String indent) {
+  private static String element(String xml, EStructuralFeature feature, FormItemPropertyChangeDto change, String indent) {
     String name = feature.getName();
+    if (change.structuredValue != null) {
+      return EdtFormAppearance.element(xml, name, change.structuredValue, EdtFormAppearance.kind(feature), indent, eol(xml));
+    }
+    String value = change.value;
     if (LOCAL_STRING.equals(feature.getEType().getName())) {
       String eol = eol(xml);
       return "<" + name + ">" + eol
@@ -363,33 +414,24 @@ public final class EdtFormItemPropertyEdit {
     return new Edit(from, to, "");
   }
 
-  private static String patched(String xml, List<Edit> edits) {
-    List<Edit> ordered = new ArrayList<>(edits);
-    ordered.sort(Comparator.comparingInt(Edit::start).reversed());
-    int guard = Integer.MAX_VALUE;
-    for (Edit edit : ordered) {
-      if (edit.end() > guard) {
-        throw new IllegalArgumentException("В одном вызове две правки одного свойства");
-      }
-      guard = edit.start();
-    }
-    StringBuilder text = new StringBuilder(xml);
-    for (Edit edit : ordered) {
-      text.replace(edit.start(), edit.end(), edit.text());
-    }
-    return text.toString();
-  }
-
   /** Записанное перечитывается: свойство должно лежать у элемента ровно тем значением. */
   private static void verify(String patched, List<FormItemPropertyChangeDto> changes) throws IOException {
     EdtNode form = EdtObjectReader.parse(patched);
     for (FormItemPropertyChangeDto change : changes) {
-      EdtNode item = find(form, change.itemId.trim());
+      EdtNode item = change.itemId == null ? form : find(form, change.itemId.trim());
       if (item == null) {
         throw new IllegalStateException("После записи в форме нет элемента " + change.itemId);
       }
-      String written = written(item, change.property.trim());
-      boolean clearing = change.value == null || change.value.isEmpty();
+      PropertyNode property = propertyNode(item, change.property.trim());
+      FormStructuredProperty appearance = property == null ? null : EdtFormAppearance.read(property.node());
+      if (appearance != null || change.structuredValue != null) {
+        if (!java.util.Objects.equals(change.structuredValue, appearance)) {
+          throw new IllegalStateException("После записи не совпало значение свойства " + change.property);
+        }
+        continue;
+      }
+      String written = property == null ? null : property.written();
+      boolean clearing = change.clearing();
       if (clearing ? written != null && !written.isEmpty() : !sameValue(written, change.value)) {
         throw new IllegalStateException(
             "Свойство " + change.property + " записано как " + written + ", а ожидали " + change.value);
@@ -412,8 +454,14 @@ public final class EdtFormItemPropertyEdit {
     return null;
   }
 
-  /** Значение свойства как оно записано: у элемента либо в описании его вида. */
-  private static String written(EdtNode item, String property) {
+  private record PropertyNode(EdtNode owner, EdtNode node) {
+    String written() {
+      return node.children().isEmpty() ? node.value() : EdtPropertyValues.localized(owner, node.kind());
+    }
+  }
+
+  /** Запись свойства в элементе или в описании его вида. */
+  private static PropertyNode propertyNode(EdtNode item, String property) {
     List<EdtNode> scopes = new ArrayList<>();
     scopes.add(item);
     scopes.addAll(item.list(EdtFormContent.EXT_INFO));
@@ -422,7 +470,7 @@ public final class EdtFormItemPropertyEdit {
         if (!child.kind().equalsIgnoreCase(property)) {
           continue;
         }
-        return child.children().isEmpty() ? child.value() : EdtPropertyValues.localized(scope, child.kind());
+        return new PropertyNode(scope, child);
       }
     }
     return null;

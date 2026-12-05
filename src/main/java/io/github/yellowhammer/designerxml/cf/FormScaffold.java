@@ -34,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -228,8 +229,11 @@ public final class FormScaffold {
     body.append("\t<AutoCommandBar name=\"ФормаКоманднаяПанель\" id=\"-1\"/>").append(eol);
     IdCounter ids = new IdCounter();
     if (!definition.items.isEmpty()) {
+      FormItemStructureEdit.checkAdditionSources(definition.items, ignored -> false);
       body.append("\t<ChildItems>").append(eol);
+      Set<String> kinds = FormItemPropertyDictionary.itemKinds(version);
       for (FormItemDef item : definition.items) {
+        FormItemStructureEdit.checkTreePlacement(null, item, kinds);
         appendItem(body, item, version, ids, 2, eol);
       }
       body.append("\t</ChildItems>").append(eol);
@@ -286,6 +290,12 @@ public final class FormScaffold {
    */
   static void appendItem(
     StringBuilder out, FormItemDef item, SchemaVersion version, IdCounter ids, int depth, String eol) {
+    appendItem(out, item, version, ids, depth, eol, null);
+  }
+
+  static void appendItem(
+    StringBuilder out, FormItemDef item, SchemaVersion version, IdCounter ids, int depth, String eol,
+    String parentType) {
     String pad = "\t".repeat(depth);
     switch (item.kind) {
       case "input", "check" -> {
@@ -347,7 +357,9 @@ public final class FormScaffold {
         if (item.title != null) {
           appendTitle(out, item.title, pad + "\t", eol);
         }
-        if (item.dataPath != null) {
+        if (item.dynamicListTable()) {
+          appendDynamicListDefaults(out, pad + "\t", eol, version);
+        } else if (item.dataPath != null) {
           // У таблицы коллекции платформа пишет пустой отбор строк
           out.append(pad).append("\t<RowFilter xsi:nil=\"true\"/>").append(eol);
         }
@@ -364,7 +376,67 @@ public final class FormScaffold {
         appendChildren(out, item, version, ids, pad, depth, eol);
         out.append(pad).append("</Table>").append(eol);
       }
-      default -> throw new IllegalArgumentException("Неизвестный элемент формы: " + item.kind);
+      default -> appendAdditionalItem(out, item, version, ids, depth, eol, parentType);
+    }
+  }
+
+  private static void appendDynamicListDefaults(StringBuilder out, String pad, String eol, SchemaVersion version) {
+    textElement(out, "AutoRefresh", "false", pad, eol);
+    textElement(out, "AutoRefreshPeriod", "60", pad, eol);
+    out.append(pad).append("<Period>").append(eol);
+    out.append(pad).append("\t<v8:variant xsi:type=\"v8:StandardPeriodVariant\">Custom</v8:variant>").append(eol);
+    textElement(out, "v8:startDate", "0001-01-01T00:00:00", pad + "\t", eol);
+    textElement(out, "v8:endDate", "0001-01-01T00:00:00", pad + "\t", eol);
+    out.append(pad).append("</Period>").append(eol);
+    textElement(out, "ChoiceFoldersAndItems", "Items", pad, eol);
+    textElement(out, "RestoreCurrentRow", "false", pad, eol);
+    out.append(pad).append("<TopLevelParent xsi:nil=\"true\"/>").append(eol);
+    textElement(out, "ShowRoot", "true", pad, eol);
+    textElement(out, "AllowRootChoice", "false", pad, eol);
+    textElement(out, "UpdateOnDataChange", "Auto", pad, eol);
+    if (version.compareTo(SchemaVersion.V2_14) >= 0) {
+      textElement(out, "AllowGettingCurrentRowURL", "true", pad, eol);
+    }
+  }
+
+  private static void appendAdditionalItem(
+    StringBuilder out, FormItemDef item, SchemaVersion version, IdCounter ids, int depth, String eol, String parentType) {
+    String tag = item.type();
+    FormItemKind kind = FormItemKind.require(tag);
+    String pad = "\t".repeat(depth);
+    String in = pad + "\t";
+    out.append(pad).append('<').append(tag).append(" name=\"").append(escape(item.name))
+      .append("\" id=\"").append(ids.next()).append("\">").append(eol);
+    if (kind.family() == FormItemKind.Family.BUTTON) {
+      String buttonType = FormItemKind.commandContainer(parentType) ? "CommandBarButton" : "UsualButton";
+      textElement(out, "Type", buttonType, in, eol);
+      textElement(out, "CommandName", item.commandName(), in, eol);
+    }
+    if (kind.family() == FormItemKind.Family.FIELD) {
+      textElement(out, "DataPath", item.dataPath, in, eol);
+    }
+    if (kind.family() == FormItemKind.Family.ADDITION) {
+      appendAdditionSource(out, item.additionSource(), FormItemKind.additionType(tag), in, eol);
+    }
+    if (item.title != null) {
+      appendTitle(out, item.title, in, eol);
+    }
+    if ("RadioButtonField".equals(tag) && version.compareTo(SchemaVersion.V2_21) < 0) {
+      textElement(out, "RadioButtonType", "Auto", in, eol);
+    }
+    if (kind.family() == FormItemKind.Family.FIELD || kind.family() == FormItemKind.Family.DECORATION
+      || kind.family() == FormItemKind.Family.ADDITION) {
+      appendContextMenu(out, item.name, ids, in, eol);
+    }
+    appendTooltip(out, item.name, ids, in, eol);
+    appendChildren(out, item, version, ids, pad, depth, eol);
+    out.append(pad).append("</").append(tag).append('>').append(eol);
+  }
+
+  private static void textElement(StringBuilder out, String key, String value, String pad, String eol) {
+    if (value != null && !value.isBlank()) {
+      out.append(pad).append('<').append(key).append('>').append(escape(value))
+        .append("</").append(key).append('>').append(eol);
     }
   }
 
@@ -375,7 +447,7 @@ public final class FormScaffold {
     }
     out.append(pad).append("\t<ChildItems>").append(eol);
     for (FormItemDef child : item.items) {
-      appendItem(out, child, version, ids, depth + 2, eol);
+      appendItem(out, child, version, ids, depth + 2, eol, item.type());
     }
     out.append(pad).append("\t</ChildItems>").append(eol);
   }
@@ -409,13 +481,17 @@ public final class FormScaffold {
     String name = table + suffix;
     out.append(pad).append('<').append(tag).append(" name=\"").append(escape(name))
       .append("\" id=\"").append(ids.next()).append("\">").append(eol);
-    out.append(pad).append("\t<AdditionSource>").append(eol);
-    out.append(pad).append("\t\t<Item>").append(escape(table)).append("</Item>").append(eol);
-    out.append(pad).append("\t\t<Type>").append(type).append("</Type>").append(eol);
-    out.append(pad).append("\t</AdditionSource>").append(eol);
+    appendAdditionSource(out, table, type, pad + "\t", eol);
     appendContextMenu(out, name, ids, pad + "\t", eol);
     appendTooltip(out, name, ids, pad + "\t", eol);
     out.append(pad).append("</").append(tag).append('>').append(eol);
+  }
+
+  static void appendAdditionSource(StringBuilder out, String table, String type, String pad, String eol) {
+    out.append(pad).append("<AdditionSource>").append(eol);
+    textElement(out, "Item", table, pad + "\t", eol);
+    textElement(out, "Type", type, pad + "\t", eol);
+    out.append(pad).append("</AdditionSource>").append(eol);
   }
 
   private static void appendTooltip(StringBuilder out, String name, IdCounter ids, String pad, String eol) {
@@ -559,7 +635,10 @@ public final class FormScaffold {
     String dataPath;
     String title;
     String direction;
+    String commandName;
+    String additionSource;
     List<FormItemDef> items = new ArrayList<>();
+    private boolean dynamicListTable;
 
     /** Ключ вида: {@code input}, {@code group} и прочие из {@link #KINDS}. */
     public String kind() {
@@ -568,6 +647,22 @@ public final class FormScaffold {
 
     public String name() {
       return name;
+    }
+
+    /** Вид узла в выгрузке конфигуратора. */
+    public String type() {
+      String legacy = FormItemStructureEdit.kindType(kind);
+      return legacy != null ? legacy : kind;
+    }
+
+    /** Ссылка на команду кнопки. */
+    public String commandName() {
+      return commandName;
+    }
+
+    /** Имя таблицы, от которой работает отдельное дополнение. */
+    public String additionSource() {
+      return additionSource;
     }
 
     /** Путь к данным; {@code null}, если не задан. */
@@ -590,6 +685,31 @@ public final class FormScaffold {
       return items;
     }
 
+    /** Есть ли в описании таблица, для которой нужно определить вид источника данных. */
+    boolean hasBoundTable() {
+      return ("table".equals(kind) && dataPath != null) || items.stream().anyMatch(FormItemDef::hasBoundTable);
+    }
+
+    /** Определяет вид таблиц по реквизитам формы, из которых они получают данные. */
+    public void resolveDynamicLists(List<FormAttributeDto> attributes) {
+      Set<String> names = new HashSet<>();
+      for (FormAttributeDto attribute : attributes) {
+        if (attribute.type != null && attribute.type.types != null && attribute.type.types.contains("cfg:DynamicList")) {
+          names.add(attribute.name);
+        }
+      }
+      resolveDynamicLists(names);
+    }
+
+    private void resolveDynamicLists(Set<String> names) {
+      dynamicListTable = "table".equals(kind) && dataPath != null && names.contains(dataPath);
+      items.forEach(item -> item.resolveDynamicLists(names));
+    }
+
+    public boolean dynamicListTable() {
+      return dynamicListTable;
+    }
+
     /** Описание элемента из JSON: {@code {"input": "Имя", "dataPath": "…", "items": [...]}}. */
     public static FormItemDef parse(Object raw) {
       if (!(raw instanceof Map<?, ?> map)) {
@@ -604,6 +724,11 @@ public final class FormScaffold {
           break;
         }
       }
+      if (out.kind == null && map.get("type") instanceof String type && map.get("name") instanceof String name) {
+        FormItemKind.require(type);
+        out.kind = FormItemStructureEdit.legacyKind(type);
+        out.name = name;
+      }
       if (out.kind == null) {
         throw new IllegalArgumentException(
           "У элемента формы нет вида: ожидается один из ключей " + String.join(", ", KINDS));
@@ -611,6 +736,12 @@ public final class FormScaffold {
       CatalogNameConstraints.check(out.name);
       Object dataPath = map.get("dataPath");
       out.dataPath = dataPath == null ? null : String.valueOf(dataPath);
+      Object commandName = map.get("commandName");
+      out.commandName = commandName == null ? null : String.valueOf(commandName);
+      if (map.get("additionSource") instanceof String source) {
+        CatalogNameConstraints.check(source);
+        out.additionSource = source;
+      }
       Object title = map.get("title");
       out.title = title == null ? null : String.valueOf(title);
       Object direction = map.get("direction");

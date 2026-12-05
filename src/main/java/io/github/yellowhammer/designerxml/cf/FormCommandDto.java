@@ -31,6 +31,9 @@ public final class FormCommandDto {
   /** Заголовок на языке конфигурации. */
   public String title;
 
+  /** Подсказка команды на языке конфигурации. */
+  public String toolTip;
+
   /** Процедура-обработчик команды в модуле формы. */
   public String action;
 }
