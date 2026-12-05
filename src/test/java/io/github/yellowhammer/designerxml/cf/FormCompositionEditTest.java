@@ -183,7 +183,8 @@ class FormCompositionEditTest {
     assertThatThrownBy(() -> FormCompositionEdit.addAttribute(form, V, "{\"name\": \"Без\"}"))
       .hasMessageContaining("Не задан тип");
     assertThatThrownBy(() -> FormCompositionEdit.addAttribute(form, V,
-      "{\"name\": \"Список\", \"type\": {\"types\": [\"cfg:DynamicList\"]}}")).hasMessageContaining("Динамический");
+      "{\"name\": \"Список\", \"type\": {\"types\": [\"cfg:DynamicList\", \"xs:string\"]}}"))
+      .hasMessageContaining("не может входить в составной тип");
     assertThatThrownBy(() -> FormCompositionEdit.addAttribute(form, V,
       "{\"name\": \"Рассмотрено.Колонка\", \"type\": {\"types\": [\"xs:boolean\"]}}"))
       .hasMessageContaining("не таблица");
