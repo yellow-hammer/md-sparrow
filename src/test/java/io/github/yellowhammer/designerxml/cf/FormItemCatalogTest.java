@@ -58,7 +58,7 @@ class FormItemCatalogTest {
     assertThat(options).extracting(FormItemKind.Option::type)
       .contains("SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
     String id = FormItemStructureEdit.add(form, version, null, null, allKinds(options).toString());
-    checkKinds(FormContentRead.read(form, version), options, true);
+    checkKinds(FormContentRead.read(form, version), options);
     FormItemStructureEdit.delete(form, version, id);
     assertThat(Files.readString(form)).isEqualTo(GoldenScaffold.generateFormContent(version));
   }
@@ -82,7 +82,7 @@ class FormItemCatalogTest {
     assertThat(options).extracting(FormItemKind.Option::type)
       .contains("SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
     String id = EdtFormItemStructureEdit.add(form, model, null, null, allKinds(options).toString());
-    checkKinds(EdtFormContent.read(form, model), options, false);
+    checkKinds(EdtFormContent.read(form, model), options);
     EdtFormItemStructureEdit.delete(form, model, id);
     assertThat(Files.readString(form)).isEqualTo(before);
   }
@@ -96,7 +96,8 @@ class FormItemCatalogTest {
       .extracting(FormItemKind.Option::type).doesNotContain("PDFDocumentField", "RowActionsPanel", "SelectedItemsActionsPanel");
     assertThat(FormItemKind.available(SchemaVersion.V2_22, null))
       .extracting(FormItemKind.Option::type)
-      .contains("PDFDocumentField", "RepresentableDocumentField", "RowActionsPanel", "SelectedItemsActionsPanel");
+      .contains("PDFDocumentField", "RepresentableDocumentField")
+      .doesNotContain("RowActionsPanel", "SelectedItemsActionsPanel");
     assertThatThrownBy(() -> FormItemStructureEdit.add(form, SchemaVersion.V2_10, null, null,
       item("PDFDocumentField", "Файл").toString())).hasMessageContaining("PDFDocumentField");
     assertThat(Files.readString(form)).isEqualTo(before);
@@ -187,14 +188,14 @@ class FormItemCatalogTest {
     return item;
   }
 
-  private static void checkKinds(FormContentDto form, List<FormItemKind.Option> options, boolean designer) {
+  private static void checkKinds(FormContentDto form, List<FormItemKind.Option> options) {
     List<FormItemDto> items = new ArrayList<>();
     collect(form.items, items);
     for (FormItemKind.Option kind : options) {
       assertThat(items).filteredOn(item -> ("Проверка" + kind.type()).equals(item.name)).singleElement()
         .satisfies(item -> {
           assertThat(item.type).isEqualToIgnoringCase(kind.type());
-          assertThat(item.attached).isEqualTo(designer && FormItemKind.tableActionPanel(kind.type()));
+          assertThat(item.attached).isFalse();
         });
     }
   }

@@ -1073,12 +1073,6 @@ class Roundtrip:
         cf = self.work / 'forms'
         self.ms({'op': 'init-empty-cf', 'targetCfRoot': str(cf)})
         conf = str(cf / 'Configuration.xml')
-        if self.format in ('2.21', '2.22'):
-            configuration = Path(conf)
-            source = configuration.read_bytes()
-            configuration.write_bytes(source.replace(
-                b'<InterfaceCompatibilityMode>Taxi</InterfaceCompatibilityMode>',
-                b'<InterfaceCompatibilityMode>Version8_5</InterfaceCompatibilityMode>', 1))
         for kind, folder, name, main in FORM_KINDS:
             self.ms({'op': 'add-md-object', 'configurationXml': conf, 'type': kind, 'name': name})
             obj = str(cf / folder / (name + '.xml'))
@@ -1196,12 +1190,6 @@ class Roundtrip:
             'dynamicList': {'mainTable': 'Catalog.Спр'}})})
         self.ms({'op': 'cf-form-item-add', 'formXml': form, 'payloadJson': payload({
             'type': 'Table', 'name': 'ТаблицаСписка', 'dataPath': 'СписокФормы'})})
-        if self.format in ('2.21', '2.22'):
-            for kind, name in [('RowActionsPanel', 'ДействияСтроки'),
-                               ('SelectedItemsActionsPanel', 'ДействияВыделенныхСтрок')]:
-                self.ms({'op': 'cf-form-item-add', 'formXml': form, 'parentId': table, 'payloadJson': payload({
-                    'type': kind, 'name': name, 'items': [{'type': 'Button', 'name': name + 'Заполнить',
-                    'commandName': 'Form.Command.ЗаполнитьТовары'}]})})
         self.ms({'op': 'cf-form-item-add', 'formXml': form, 'parentId': '-1', 'payloadJson': payload({
             'type': 'Button', 'name': 'КнопкаЗаполнения', 'commandName': 'Form.Command.ЗаполнитьТовары'})})
         self.ms({'op': 'cf-form-item-add', 'formXml': form, 'payloadJson': payload({

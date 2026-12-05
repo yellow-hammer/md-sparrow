@@ -373,10 +373,6 @@ public final class FormScaffold {
           ids, pad + "\t", eol);
         appendAddition(out, "SearchControlAddition", item.name, "УправлениеПоиском", "SearchControl",
           ids, pad + "\t", eol);
-        for (String panel : List.of("SelectedItemsActionsPanel", "RowActionsPanel")) {
-          item.items.stream().filter(child -> panel.equals(child.type())).forEach(child ->
-            appendItem(out, child, version, ids, depth + 1, eol, item.type()));
-        }
         appendChildren(out, item, version, ids, pad, depth, eol);
         out.append(pad).append("</Table>").append(eol);
       }
@@ -432,9 +428,7 @@ public final class FormScaffold {
       || kind.family() == FormItemKind.Family.ADDITION) {
       appendContextMenu(out, item.name, ids, in, eol);
     }
-    if (!FormItemKind.tableActionPanel(tag)) {
-      appendTooltip(out, item.name, ids, in, eol);
-    }
+    appendTooltip(out, item.name, ids, in, eol);
     appendChildren(out, item, version, ids, pad, depth, eol);
     out.append(pad).append("</").append(tag).append('>').append(eol);
   }
@@ -448,12 +442,11 @@ public final class FormScaffold {
 
   private static void appendChildren(StringBuilder out, FormItemDef item, SchemaVersion version, IdCounter ids,
     String pad, int depth, String eol) {
-    List<FormItemDef> children = item.items.stream().filter(child -> !FormItemKind.tableActionPanel(child.type())).toList();
-    if (children.isEmpty()) {
+    if (item.items.isEmpty()) {
       return;
     }
     out.append(pad).append("\t<ChildItems>").append(eol);
-    for (FormItemDef child : children) {
+    for (FormItemDef child : item.items) {
       appendItem(out, child, version, ids, depth + 2, eol, item.type());
     }
     out.append(pad).append("\t</ChildItems>").append(eol);

@@ -41,13 +41,11 @@ public record FormItemKind(String type, String label, String name, Family family
     "SearchStringAddition", "SearchStringRepresentation",
     "ViewStatusAddition", "ViewStatusRepresentation",
     "SearchControlAddition", "SearchControl");
-  private static final Set<String> TABLE_PANELS = Set.of("RowActionsPanel", "SelectedItemsActionsPanel");
   private static final Set<String> COMMAND_CONTAINERS = Set.of(
-    "AutoCommandBar", "ContextMenu", "CommandBar", "ButtonGroup", "Popup", "RowActionsPanel",
-    "SelectedItemsActionsPanel");
+    "AutoCommandBar", "ContextMenu", "CommandBar", "ButtonGroup", "Popup");
   private static final List<String> CONTAINERS = List.of(
     "Form", "UsualGroup", "Pages", "Page", "Table", "ColumnGroup", "AutoCommandBar", "ContextMenu",
-    "CommandBar", "ButtonGroup", "Popup", "RowActionsPanel", "SelectedItemsActionsPanel");
+    "CommandBar", "ButtonGroup", "Popup");
 
   static {
     field("InputField", "Поле ввода", "Поле");
@@ -88,8 +86,6 @@ public record FormItemKind(String type, String label, String name, Family family
     group("CommandBar", "Командная панель", "КоманднаяПанель", "CommandBarExtInfo");
     group("ButtonGroup", "Группа кнопок", "ГруппаКнопок", "ButtonGroupExtInfo");
     group("Popup", "Подменю", "Подменю", "PopupGroupExtInfo");
-    group("RowActionsPanel", "Панель действий строки", "ПанельДействийСтроки", null);
-    group("SelectedItemsActionsPanel", "Панель действий множественного выделения", "ПанельДействийВыделенныхСтрок", null);
     addition("SearchStringAddition", "Дополнение «Строка поиска»", "СтрокаПоиска");
     addition("ViewStatusAddition", "Дополнение «Состояние просмотра»", "СостояниеПросмотра");
     addition("SearchControlAddition", "Дополнение «Управление поиском»", "УправлениеПоиском");
@@ -150,9 +146,6 @@ public record FormItemKind(String type, String label, String name, Family family
   /** Группы страниц, колонки и командные панели принимают элементы разных семейств. */
   public static boolean fits(String type, String parent) {
     String owner = parent == null ? "Form" : parent;
-    if (type != null && TABLE_PANELS.contains(type)) {
-      return "Table".equals(owner);
-    }
     if ("Pages".equals(owner) || "Page".equals(type)) {
       return "Pages".equals(owner) && "Page".equals(type);
     }
@@ -171,10 +164,6 @@ public record FormItemKind(String type, String label, String name, Family family
 
   public static boolean commandContainer(String type) {
     return type != null && COMMAND_CONTAINERS.contains(type);
-  }
-
-  public static boolean tableActionPanel(String type) {
-    return type != null && TABLE_PANELS.contains(type);
   }
 
   public static String additionType(String type) {
