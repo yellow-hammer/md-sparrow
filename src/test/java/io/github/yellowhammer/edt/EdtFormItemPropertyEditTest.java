@@ -94,8 +94,10 @@ class EdtFormItemPropertyEditTest {
     EdtFormItemPropertyEdit.apply(file, model, List.of(font));
     assertThat(item(EdtFormContent.read(file, model), "1012").structuredProperties.get("Font"))
         .isEqualTo(font.structuredValue);
+    String eol = before.contains("\r\n") ? "\r\n" : "\n";
     String fontOnly = before.replaceFirst("<font>Style.ВажнаяНадписьШрифт</font>",
-        "<font>System.DefaultGUIFont</font>\n          <height>11.0</height>\n          <bold>false</bold>\n          <scale>120</scale>");
+        String.join(eol, "<font>System.DefaultGUIFont</font>",
+            "          <height>11.0</height>", "          <bold>false</bold>", "          <scale>120</scale>"));
     assertThat(Files.readString(file)).isEqualTo(fontOnly);
 
     FormItemPropertyChangeDto color = change("1012", "TextColor", null);

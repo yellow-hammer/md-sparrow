@@ -121,7 +121,8 @@ class FormDynamicListAttributeTest {
       .isEqualTo(new FormDynamicListDto(TABLE, false, "", true));
     Path standaloneSettings = settings(form.getParent(), NAME);
     byte[] initial = Files.readAllBytes(standaloneSettings);
-    assertThat(initial).isEqualTo(Files.readAllBytes(settings(project.resolve("src").resolve(DIRECT_SAMPLE), "Список")));
+    Path nativeSettings = settings(project.resolve("src").resolve(DIRECT_SAMPLE), "Список");
+    assertThat(Files.readString(standaloneSettings)).isEqualTo(Files.readString(nativeSettings).replace("\r\n", "\n"));
 
     EdtFormCompositionEdit.setAttribute(form, model, NAME, source(null, true, QUERY, false));
     assertThat(attribute(EdtFormContent.read(form, model), NAME).dynamicList)
