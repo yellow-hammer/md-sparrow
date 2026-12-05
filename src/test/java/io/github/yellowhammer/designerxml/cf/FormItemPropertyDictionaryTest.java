@@ -99,5 +99,18 @@ class FormItemPropertyDictionaryTest {
     assertThat(dictionary).containsKeys("InputField", "UsualGroup", "Table", "Button", "AutoCommandBar", "Form");
     assertThat(dictionary.get("Form")).extracting(p -> p.name).contains("CommandBarLocation", "AutoTitle");
     assertThat(dictionary.get("UsualGroup")).extracting(p -> p.name).contains("Group", "Title", "Visible");
+    List<FormItemPropertyDto> inputs = dictionary.get("InputField");
+    FormItemPropertyDto font = property(inputs, "Font");
+    FormItemPropertyDto color = property(inputs, "TextColor");
+    assertThat(font.kind).isEqualTo("font");
+    assertThat(font.values).containsExactlyInAnyOrder("absolute", "style", "system", "auto");
+    assertThat(color.kind).isEqualTo("color");
+    assertThat(color.values).contains("rgb", "style", "system", "web", "auto");
+    boolean extendedAppearance = version.compareTo(SchemaVersion.V2_21) >= 0;
+    assertThat(font.fields.contains("lineHeight")).isEqualTo(extendedAppearance);
+    assertThat(color.values.contains("palette")).isEqualTo(extendedAppearance);
+    FormItemPropertyDto picture = property(inputs, "ChoiceButtonPicture");
+    assertThat(picture.kind).isEqualTo("picture");
+    assertThat(picture.values).containsExactly("standard", "common");
   }
 }

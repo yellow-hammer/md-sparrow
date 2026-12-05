@@ -55,7 +55,7 @@ final class FormXmlRegions {
     "ExtendedTooltip",
     "SearchStringAddition",
     "ViewStatusAddition",
-    "SearchControlAddition");
+    "SearchControlAddition", "SelectedItemsActionsPanel", "RowActionsPanel");
 
   /** Узлы состава: новое свойство пишется перед ними, среди свойств им не место. */
   private static final Set<String> STRUCTURE_NODES = Set.of(
@@ -65,6 +65,8 @@ final class FormXmlRegions {
     "SearchStringAddition",
     "ViewStatusAddition",
     "SearchControlAddition",
+    "SelectedItemsActionsPanel",
+    "RowActionsPanel",
     "ChildItems",
     "Events",
     "Attributes",
@@ -122,6 +124,10 @@ final class FormXmlRegions {
         int ev = r.next();
         if (ev == XMLStreamConstants.START_ELEMENT) {
           String ln = r.getLocalName();
+          if (itemId != null && stack.size() == 1 && "BaseForm".equals(ln)) {
+            elementEndExclusive(xml, r, ln);
+            continue;
+          }
           boolean item = isItemNode(ln, stack, itemFlags);
           if (targetDepth >= 0 && stack.size() == targetDepth + 1) {
             int childStart = r.getLocation().getCharacterOffset();
@@ -239,7 +245,7 @@ final class FormXmlRegions {
   }
 
   /** Смещение {@code >} стартового тега; кавычки атрибутов пропускаем, чтобы не поймать {@code >} внутри. */
-  private static int startTagEnd(String xml, int start) {
+  static int startTagEnd(String xml, int start) {
     char quote = 0;
     for (int i = start; i < xml.length(); i++) {
       char c = xml.charAt(i);

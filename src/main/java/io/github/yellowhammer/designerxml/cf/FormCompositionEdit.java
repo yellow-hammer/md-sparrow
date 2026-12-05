@@ -27,6 +27,7 @@ import jakarta.xml.bind.JAXBException;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -98,6 +99,7 @@ public final class FormCompositionEdit {
     Boolean savedData;
     Boolean main;
     List<AttributeDef> columns;
+    FormDynamicListDto dynamicList;
   }
 
   /** Описание команды. */
@@ -140,7 +142,13 @@ public final class FormCompositionEdit {
     throws IOException, JAXBException {
     AttributeDef def = parse(definitionJson, AttributeDef.class);
     String path = required(def.name, "name").trim();
-    checkType(def.type, path);
+    checkAttributeType(def.type, path);
+    if (def.dynamicList != null && !FormDynamicListDto.in(def.type)) {
+      throw new IllegalArgumentException("Настройка источника есть только у динамического списка.");
+    }
+    if (FormDynamicListDto.in(def.type)) {
+      def.dynamicList = FormDynamicListDto.defaults().update(def.dynamicList);
+    }
     String[] created = new String[1];
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       int dot = path.indexOf('.');
@@ -149,7 +157,7 @@ public final class FormCompositionEdit {
         if (attribute(tree, path) != null) {
           throw new IllegalArgumentException("У формы уже есть реквизит " + path + ".");
         }
-        created[0] = String.valueOf(maxId(tree.attributes) + 1);
+        created[0] = nextEntryId(maxId(tree.attributes), tree.baseForm == null ? null : maxId(tree.baseForm.attributes));
         def.name = path;
         return List.of(insertAttribute(xml, tree, attributeXml(xml, def, created[0])));
       }
@@ -163,7 +171,10 @@ public final class FormCompositionEdit {
       }
       created[0] = String.valueOf(maxId(owner.columns) + 1);
       return List.of(insertColumn(xml, owner, columnXml(xml, column, created[0])));
-    }, updated -> requireAttribute(updated, path, true));
+    }, updated -> {
+      requireAttribute(updated, path, true);
+      requireDynamicList(updated, path, def.dynamicList);
+    });
     return created[0];
   }
 
@@ -176,6 +187,9 @@ public final class FormCompositionEdit {
     String path = required(name, "name").trim();
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       FormTree.Entry entry = entryByPath(tree, path);
+      if (tree.baseForm != null) {
+        ensureOwnAttribute(tree.baseForm, entry);
+      }
       for (Reference reference : pathReferences(xml, tree)) {
         boolean inside = reference.start >= entry.start && reference.start < entry.end;
         if (!inside && covers(path, reference.value)) {
@@ -209,6 +223,9 @@ public final class FormCompositionEdit {
       if (entry.name.equals(name)) {
         return List.of();
       }
+      if (tree.baseForm != null) {
+        ensureOwnAttribute(tree.baseForm, entry);
+      }
       List<FormTree.Entry> siblings = entry.owner == null ? tree.attributes : entry.owner.columns;
       if (siblings.stream().anyMatch(e -> e.name.equals(name))) {
         throw new IllegalArgumentException("Имя " + name + " уже занято.");
@@ -236,8 +253,9 @@ public final class FormCompositionEdit {
     String path = required(name, "name").trim();
     AttributeDef def = parse(definitionJson, AttributeDef.class);
     if (def.type != null) {
-      checkType(def.type, path);
+      checkAttributeType(def.type, path);
     }
+    FormDynamicListDto[] dynamicList = new FormDynamicListDto[1];
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       FormTree.Entry entry = entryByPath(tree, path);
       String tag = entry.owner == null ? "Attribute" : "Column";
@@ -265,11 +283,27 @@ public final class FormCompositionEdit {
             }
           }
         }
-      } else if (def.title == null && def.type == null) {
+      } else if (def.title == null && def.type == null && def.dynamicList == null) {
         throw new IllegalArgumentException("В описании нет изменяемых свойств " + tag + ".");
       }
+      if (def.type != null || def.dynamicList != null) {
+        FormAttributeDto existing = path.indexOf('.') < 0
+          ? FormContentRead.read(xml.getBytes(StandardCharsets.UTF_8), version).attributes.stream()
+            .filter(attribute -> path.equals(attribute.name)).findFirst().orElseThrow()
+          : null;
+        FormDynamicListDto source = existing == null ? null : existing.dynamicList;
+        if (def.type != null && (source != null) != FormDynamicListDto.in(def.type)
+          && pathReferences(xml, tree).stream().anyMatch(reference ->
+            (reference.start < entry.start || reference.start >= entry.end) && covers(path, reference.value))) {
+          throw new IllegalArgumentException("Сначала отвяжите элементы формы от реквизита " + path + ".");
+        }
+        dynamicList[0] = editDynamicList(xml, entry, source, def, out);
+      }
       return out;
-    }, updated -> requireAttribute(updated, path, true));
+    }, updated -> {
+      requireAttribute(updated, path, true);
+      requireDynamicList(updated, path, dynamicList[0]);
+    });
   }
 
   private static void attributeFlag(String xml, FormTree.Entry entry, String tag, Boolean value,
@@ -309,7 +343,7 @@ public final class FormCompositionEdit {
       if (entry(tree.commands, name) != null) {
         throw new IllegalArgumentException("У формы уже есть команда " + name + ".");
       }
-      created[0] = String.valueOf(maxId(tree.commands) + 1);
+      created[0] = nextEntryId(maxId(tree.commands), tree.baseForm == null ? null : maxId(tree.baseForm.commands));
       StringBuilder command = new StringBuilder("<Command name=\"").append(escape(name)).append("\" id=\"")
         .append(created[0]).append("\">");
       if (def.title != null) {
@@ -332,7 +366,10 @@ public final class FormCompositionEdit {
     String command = required(name, "name").trim();
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       FormTree.Entry entry = requireEntry(tree.commands, command, "команды");
-      for (Reference reference : commandReferences(xml)) {
+      if (tree.baseForm != null) {
+        ensureOwnEntry(tree.baseForm.commands, entry, "команду");
+      }
+      for (Reference reference : commandReferences(xml, tree)) {
         if (reference.value.equals(command)) {
           throw new IllegalArgumentException("Команду " + command + " вызывает форма (" + reference.kind
             + "): сначала уберите кнопку.");
@@ -353,12 +390,15 @@ public final class FormCompositionEdit {
       if (old.equals(name)) {
         return List.of();
       }
+      if (tree.baseForm != null) {
+        ensureOwnEntry(tree.baseForm.commands, entry, "команду");
+      }
       if (entry(tree.commands, name) != null) {
         throw new IllegalArgumentException("У формы уже есть команда " + name + ".");
       }
       List<XmlGranularPatch.Replacement> out = new ArrayList<>();
       out.add(nameAttribute(xml, entry.start, entry.name, name));
-      for (Reference reference : commandReferences(xml)) {
+      for (Reference reference : commandReferences(xml, tree)) {
         if (reference.value.equals(old)) {
           out.add(new XmlGranularPatch.Replacement(reference.start, reference.end, escape(name)));
         }
@@ -433,6 +473,9 @@ public final class FormCompositionEdit {
     String parameter = required(name, "name").trim();
     FormItemStructureEdit.edit(formXml, version, (xml, tree) -> {
       FormTree.Entry entry = requireEntry(tree.parameters, parameter, "параметра");
+      if (tree.baseForm != null) {
+        ensureOwnEntry(tree.baseForm.parameters, entry, "параметр");
+      }
       return List.of(removeFromList(xml, entry, tree.parameters, tree.parametersStart, tree.parametersEnd,
         false, null));
     }, updated -> requireParameter(updated, parameter, false));
@@ -448,6 +491,9 @@ public final class FormCompositionEdit {
       FormTree.Entry entry = requireEntry(tree.parameters, old, "параметра");
       if (old.equals(name)) {
         return List.of();
+      }
+      if (tree.baseForm != null) {
+        ensureOwnEntry(tree.baseForm.parameters, entry, "параметр");
       }
       if (entry(tree.parameters, name) != null) {
         throw new IllegalArgumentException("У формы уже есть параметр " + name + ".");
@@ -605,11 +651,11 @@ public final class FormCompositionEdit {
 
   private static List<Reference> pathReferences(String xml, FormTree tree) {
     List<Reference> out = new ArrayList<>();
-    Matcher m = PATH_REFERENCE.matcher(xml);
+    Matcher m = PATH_REFERENCE.matcher(xml).region(0, tree.editableEnd());
     while (m.find()) {
       out.add(new Reference(m.group(1), m.group(3).trim(), m.start(3), m.end(3)));
     }
-    Matcher table = TABLE_REFERENCE.matcher(xml);
+    Matcher table = TABLE_REFERENCE.matcher(xml).region(0, tree.editableEnd());
     while (table.find()) {
       out.add(new Reference("AdditionalColumns", table.group(1), table.start(1), table.end(1)));
     }
@@ -623,9 +669,9 @@ public final class FormCompositionEdit {
     return out;
   }
 
-  private static List<Reference> commandReferences(String xml) {
+  private static List<Reference> commandReferences(String xml, FormTree tree) {
     List<Reference> out = new ArrayList<>();
-    Matcher m = COMMAND_REFERENCE.matcher(xml);
+    Matcher m = COMMAND_REFERENCE.matcher(xml).region(0, tree.editableEnd());
     while (m.find()) {
       out.add(new Reference(m.group(1), m.group(2).trim(), m.start(2), m.end(2)));
     }
@@ -638,6 +684,37 @@ public final class FormCompositionEdit {
   }
 
   // ---------- записи ----------
+
+  /**
+   * Номер собственного реквизита или команды. В заимствованной форме оба формата хранят их
+   * в диапазоне от 1000000, даже если список пока пуст.
+   *
+   * @param baseMax максимальный номер в сохранённой форме, {@code null} для самостоятельной формы
+   */
+  public static String nextEntryId(int currentMax, Integer baseMax) {
+    int from = baseMax == null ? currentMax : Math.max(currentMax, Math.max(baseMax, 999_999));
+    return String.valueOf(Math.incrementExact(from));
+  }
+
+  private static void ensureOwnAttribute(FormTree base, FormTree.Entry entry) {
+    if (entry.owner == null) {
+      ensureOwnEntry(base.attributes, entry, "реквизит");
+      return;
+    }
+    base.attributes.stream().filter(candidate -> sameEntry(candidate, entry.owner)).findFirst()
+      .ifPresent(owner -> ensureOwnEntry(owner.columns, entry, "колонку"));
+  }
+
+  private static void ensureOwnEntry(List<FormTree.Entry> base, FormTree.Entry entry, String kind) {
+    if (base.stream().anyMatch(candidate -> sameEntry(candidate, entry))) {
+      throw new IllegalArgumentException("Нельзя удалить или переименовать заимствованную запись ("
+        + kind + " " + entry.path() + ").");
+    }
+  }
+
+  private static boolean sameEntry(FormTree.Entry left, FormTree.Entry right) {
+    return left.id != null && right.id != null ? left.id.equals(right.id) : left.name.equals(right.name);
+  }
 
   private static FormTree.Entry entry(List<FormTree.Entry> entries, String name) {
     return entries.stream().filter(e -> name.equals(e.name)).findFirst().orElse(null);
@@ -706,9 +783,16 @@ public final class FormCompositionEdit {
       || type.typeSets.isEmpty())) {
       throw new IllegalArgumentException("Не задан тип " + owner + ".");
     }
-    if (type.types != null && type.types.contains("cfg:DynamicList")) {
-      throw new IllegalArgumentException("Динамический список добавляется с настройками запроса и списка: "
-        + "такая правка пока не поддержана.");
+    if (FormDynamicListDto.in(type)) {
+      FormDynamicListDto.checkType(type, false);
+    }
+  }
+
+  private static void checkAttributeType(MdTypeDescriptionDto type, String path) {
+    if (FormDynamicListDto.in(type)) {
+      FormDynamicListDto.checkType(type, !path.contains("."));
+    } else {
+      checkType(type, path);
     }
   }
 
@@ -754,11 +838,93 @@ public final class FormCompositionEdit {
       }
       out.append("</Columns>");
     }
-    if (valueList(def.type)) {
+    if (def.dynamicList != null) {
+      out.append(dynamicListXml(def.dynamicList));
+    } else if (valueList(def.type)) {
       // Тип элементов списка значений платформа пишет всегда, пустым - если он не задан
       out.append("<Settings xsi:type=\"v8:TypeDescription\"/>");
     }
     return out.append("</Attribute>").toString();
+  }
+
+  private static final List<String> DYNAMIC_SOURCE_TAGS = List.of(
+    "ManualQuery", "DynamicDataRead", "AutoFillAvailableFields", "QueryText", "Field", "CalculatedField", "Parameter",
+    "MainTable", "KeyType", "KeyField", "AutoSaveUserSettings", "GetInvisibleFieldPresentations", "ListSettings");
+
+  private static String dynamicListXml(FormDynamicListDto source) {
+    return "<Settings xsi:type=\"DynamicList\">"
+      + dynamicScalar("ManualQuery", source.customQuery().toString())
+      + dynamicScalar("DynamicDataRead", source.dynamicDataRead().toString())
+      + dynamicScalar("QueryText", source.queryText())
+      + dynamicScalar("MainTable", source.mainTable())
+      + "<ListSettings>" + FormDynamicListSettings.defaultSettings("dcsset:") + "</ListSettings></Settings>";
+  }
+
+  private static String dynamicScalar(String tag, String value) {
+    return value.isEmpty() ? "" : "<" + tag + ">" + escape(value) + "</" + tag + ">";
+  }
+
+  private static FormDynamicListDto editDynamicList(String xml, FormTree.Entry entry, FormDynamicListDto before,
+    AttributeDef def, List<XmlGranularPatch.Replacement> edits) {
+    boolean dynamic = def.type != null ? FormDynamicListDto.in(def.type) : before != null;
+    if (def.dynamicList != null && !dynamic) {
+      throw new IllegalArgumentException("Настройка источника есть только у динамического списка.");
+    }
+    if (!dynamic && before == null) {
+      return null;
+    }
+    Region settings = region(xml, entry.start, entry.end, "Settings");
+    if (!dynamic) {
+      if (settings != null) {
+        if (valueList(def.type)) {
+          edits.add(new XmlGranularPatch.Replacement(settings.start, settings.end,
+            "<Settings xsi:type=\"v8:TypeDescription\"/>"));
+        } else {
+          edits.add(lineRemoval(xml, settings.start, settings.end));
+        }
+      }
+      return null;
+    }
+    FormDynamicListDto after = (before == null ? FormDynamicListDto.defaults() : before).update(def.dynamicList);
+    if (settings == null) {
+      int at = lineStart(xml, xml.lastIndexOf("</Attribute>", entry.end));
+      String indent = XmlGranularPatch.currentLineIndent(xml, entry.start) + "\t";
+      edits.add(lineInsertion(xml, at, indent, dynamicListXml(after)));
+    } else if (before == null || emptyTag(xml, settings.end)) {
+      edits.add(new XmlGranularPatch.Replacement(settings.start, settings.end,
+        XmlGranularPatch.formatReplacementPreservingIndent(xml, settings.start, dynamicListXml(after))));
+    } else {
+      dynamicSourceEdit(xml, settings, "ManualQuery", before.customQuery().toString(), after.customQuery().toString(), edits);
+      dynamicSourceEdit(xml, settings, "DynamicDataRead", before.dynamicDataRead().toString(),
+        after.dynamicDataRead().toString(), edits);
+      dynamicSourceEdit(xml, settings, "QueryText", before.queryText(), after.queryText(), edits);
+      dynamicSourceEdit(xml, settings, "MainTable", before.mainTable(), after.mainTable(), edits);
+    }
+    return after;
+  }
+
+  private static void dynamicSourceEdit(String xml, Region settings, String tag, String before, String after,
+    List<XmlGranularPatch.Replacement> edits) {
+    if (before.equals(after)) {
+      return;
+    }
+    Region current = region(xml, settings.start, settings.end, tag);
+    String replacement = dynamicScalar(tag, after);
+    if (current != null) {
+      edits.add(replacement.isEmpty() ? lineRemoval(xml, current.start, current.end)
+        : new XmlGranularPatch.Replacement(current.start, current.end, XmlGranularPatch.lineBreaks(replacement,
+          XmlGranularPatch.fileEol(xml))));
+    } else if (!replacement.isEmpty()) {
+      int at = xml.lastIndexOf("</Settings>", settings.end);
+      for (String later : DYNAMIC_SOURCE_TAGS.subList(DYNAMIC_SOURCE_TAGS.indexOf(tag) + 1, DYNAMIC_SOURCE_TAGS.size())) {
+        Region next = region(xml, settings.start, settings.end, later);
+        if (next != null) {
+          at = Math.min(at, next.start);
+        }
+      }
+      String indent = XmlGranularPatch.currentLineIndent(xml, settings.start) + "\t";
+      edits.add(lineInsertion(xml, lineStart(xml, at), indent, replacement));
+    }
   }
 
   private static String columnXml(String xml, AttributeDef column, String id) {
@@ -1022,6 +1188,13 @@ public final class FormCompositionEdit {
   }
 
   // ---------- сверка ----------
+
+  private static void requireDynamicList(FormContentDto content, String path, FormDynamicListDto expected) {
+    if (expected != null && content.attributes.stream().noneMatch(attribute ->
+      path.equals(attribute.name) && expected.equals(attribute.dynamicList))) {
+      throw new IllegalStateException("Не прочитался источник динамического списка " + path + ".");
+    }
+  }
 
   private static void requireAttribute(FormContentDto content, String path, boolean present) {
     int dot = path.indexOf('.');

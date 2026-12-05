@@ -38,4 +38,11 @@ public final class FormItemPropertyChangeDto {
 
   /** Новое значение как в файле; не задано - свойство убирается из файла. */
   public String value;
+
+  /** Новое составное значение. Без обоих значений свойство убирается. */
+  public FormStructuredProperty structuredValue;
+
+  public boolean clearing() {
+    return structuredValue == null && (value == null || value.isEmpty());
+  }
 }

@@ -55,6 +55,8 @@ class FormItemCatalogTest {
     Path form = temp.resolve("Form.xml");
     Files.writeString(form, GoldenScaffold.generateFormContent(version));
     List<FormItemKind.Option> options = FormItemKind.available(version, null);
+    assertThat(options).extracting(FormItemKind.Option::type)
+      .contains("SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
     String id = FormItemStructureEdit.add(form, version, null, null, allKinds(options).toString());
     checkKinds(FormContentRead.read(form, version), options);
     FormItemStructureEdit.delete(form, version, id);
@@ -77,6 +79,8 @@ class FormItemCatalogTest {
     EdtModel model = EdtModel.bundled();
     List<FormItemKind.Option> options = EdtFormItemStructureEdit.itemKinds(form, model);
     assertThat(options).extracting(FormItemKind.Option::type).contains("UsualGroup", "InputField", "Button", "Table");
+    assertThat(options).extracting(FormItemKind.Option::type)
+      .contains("SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
     String id = EdtFormItemStructureEdit.add(form, model, null, null, allKinds(options).toString());
     checkKinds(EdtFormContent.read(form, model), options);
     EdtFormItemStructureEdit.delete(form, model, id);
@@ -89,20 +93,80 @@ class FormItemCatalogTest {
     String before = GoldenScaffold.generateFormContent(SchemaVersion.V2_10);
     Files.writeString(form, before);
     assertThat(FormItemKind.available(SchemaVersion.V2_10, null))
-      .extracting(FormItemKind.Option::type).doesNotContain("PDFDocumentField");
+      .extracting(FormItemKind.Option::type).doesNotContain("PDFDocumentField", "RowActionsPanel", "SelectedItemsActionsPanel");
     assertThat(FormItemKind.available(SchemaVersion.V2_22, null))
-      .extracting(FormItemKind.Option::type).contains("PDFDocumentField", "RepresentableDocumentField");
+      .extracting(FormItemKind.Option::type)
+      .contains("PDFDocumentField", "RepresentableDocumentField", "RowActionsPanel", "SelectedItemsActionsPanel");
     assertThatThrownBy(() -> FormItemStructureEdit.add(form, SchemaVersion.V2_10, null, null,
       item("PDFDocumentField", "Файл").toString())).hasMessageContaining("PDFDocumentField");
     assertThat(Files.readString(form)).isEqualTo(before);
+  }
+
+  @Test
+  void designerChangesAndTracksStandaloneAdditionSource() throws Exception {
+    Path form = temp.resolve("Form.xml");
+    Path real = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "Catalogs", "Валюты", "Forms",
+      "ФормаСписка", "Ext", "Form.xml");
+    Files.copy(real, form);
+    String before = Files.readString(form);
+    JsonObject element = item("SearchStringAddition", "ОтдельныйПоиск");
+    element.addProperty("additionSource", "Валюты");
+    String id = FormItemStructureEdit.add(form, SchemaVersion.V2_20, null, null, element.toString());
+    assertThat(findById(FormContentRead.read(form, SchemaVersion.V2_20), id).additionSource).isEqualTo("Валюты");
+    String added = Files.readString(form);
+    assertThatThrownBy(() -> FormItemStructureEdit.bind(form, SchemaVersion.V2_20, id, "НеТаблица"))
+      .hasMessageContaining("НеТаблица");
+    assertThat(Files.readString(form)).isEqualTo(added);
+    String table = FormItemStructureEdit.add(form, SchemaVersion.V2_20, null, null, item("Table", "ИсточникПоиска").toString());
+    FormItemStructureEdit.bind(form, SchemaVersion.V2_20, id, "ИсточникПоиска");
+    FormItemStructureEdit.rename(form, SchemaVersion.V2_20, table, "НовыйИсточник");
+    assertThat(findById(FormContentRead.read(form, SchemaVersion.V2_20), id).additionSource).isEqualTo("НовыйИсточник");
+    FormItemStructureEdit.delete(form, SchemaVersion.V2_20, id);
+    FormItemStructureEdit.delete(form, SchemaVersion.V2_20, table);
+    assertThat(Files.readString(form)).isEqualTo(before);
+  }
+
+  @Test
+  void edtChangesAndTracksStandaloneAdditionSource() throws Exception {
+    Path form = temp.resolve("Form.form");
+    Path real = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Catalogs", "Валюты",
+      "Forms", "ФормаСписка", "Form.form");
+    Files.copy(real, form);
+    String before = Files.readString(form);
+    EdtModel model = EdtModel.bundled();
+    JsonObject element = item("SearchControlAddition", "ОтдельноеУправлениеПоиском");
+    element.addProperty("additionSource", "Валюты");
+    String id = EdtFormItemStructureEdit.add(form, model, null, null, element.toString());
+    assertThat(findById(EdtFormContent.read(form, model), id).additionSource).isEqualTo("Валюты");
+    String added = Files.readString(form);
+    assertThatThrownBy(() -> EdtFormItemStructureEdit.bind(form, model, id, "НеТаблица"))
+      .hasMessageContaining("НеТаблица");
+    assertThat(Files.readString(form)).isEqualTo(added);
+    String table = EdtFormItemStructureEdit.add(form, model, null, null, item("Table", "ИсточникПоиска").toString());
+    EdtFormItemStructureEdit.bind(form, model, id, "ИсточникПоиска");
+    EdtFormItemStructureEdit.rename(form, model, table, "НовыйИсточник");
+    assertThat(findById(EdtFormContent.read(form, model), id).additionSource).isEqualTo("НовыйИсточник");
+    EdtFormItemStructureEdit.delete(form, model, id);
+    EdtFormItemStructureEdit.delete(form, model, table);
+    assertThat(Files.readString(form)).isEqualTo(before);
+  }
+
+  private static FormItemDto findById(FormContentDto form, String id) {
+    List<FormItemDto> items = new ArrayList<>();
+    collect(form.items, items);
+    return items.stream().filter(item -> id.equals(item.id)).findFirst().orElseThrow();
   }
 
   private static JsonObject allKinds(List<FormItemKind.Option> options) {
     JsonObject wrapper = item("UsualGroup", "ПроверкаЭлементов");
     JsonArray children = new JsonArray();
     wrapper.add("items", children);
+    children.add(item("Table", "ИсточникДополнений"));
     for (FormItemKind.Option option : options) {
       JsonObject node = item(option.type(), "Проверка" + option.type());
+      if (option.type().endsWith("Addition")) {
+        node.addProperty("additionSource", "ИсточникДополнений");
+      }
       if (!option.parents().contains("UsualGroup")) {
         String parent = option.parents().getFirst();
         JsonObject container = item(parent, "Контейнер" + option.type());

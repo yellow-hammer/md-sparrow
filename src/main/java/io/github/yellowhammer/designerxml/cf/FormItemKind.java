@@ -33,10 +33,15 @@ import java.util.Set;
 public record FormItemKind(String type, String label, String name, Family family, String edtType, String edtInfo) {
 
   public enum Family {
-    FIELD, DECORATION, GROUP, BUTTON, TABLE
+    FIELD, DECORATION, GROUP, BUTTON, TABLE, ADDITION
   }
 
   private static final Map<String, FormItemKind> KINDS = new LinkedHashMap<>();
+  private static final Map<String, String> ADDITION_TYPES = Map.of(
+    "SearchStringAddition", "SearchStringRepresentation",
+    "ViewStatusAddition", "ViewStatusRepresentation",
+    "SearchControlAddition", "SearchControl");
+  private static final Set<String> TABLE_PANELS = Set.of("RowActionsPanel", "SelectedItemsActionsPanel");
   private static final Set<String> COMMAND_CONTAINERS = Set.of(
     "AutoCommandBar", "ContextMenu", "CommandBar", "ButtonGroup", "Popup", "RowActionsPanel",
     "SelectedItemsActionsPanel");
@@ -83,6 +88,11 @@ public record FormItemKind(String type, String label, String name, Family family
     group("CommandBar", "Командная панель", "КоманднаяПанель", "CommandBarExtInfo");
     group("ButtonGroup", "Группа кнопок", "ГруппаКнопок", "ButtonGroupExtInfo");
     group("Popup", "Подменю", "Подменю", "PopupGroupExtInfo");
+    group("RowActionsPanel", "Панель действий строки", "ПанельДействийСтроки", null);
+    group("SelectedItemsActionsPanel", "Панель действий множественного выделения", "ПанельДействийВыделенныхСтрок", null);
+    addition("SearchStringAddition", "Дополнение «Строка поиска»", "СтрокаПоиска");
+    addition("ViewStatusAddition", "Дополнение «Состояние просмотра»", "СостояниеПросмотра");
+    addition("SearchControlAddition", "Дополнение «Управление поиском»", "УправлениеПоиском");
   }
 
   private static void field(String type, String label, String name) {
@@ -95,6 +105,10 @@ public record FormItemKind(String type, String label, String name, Family family
 
   private static void group(String type, String label, String name, String extInfo) {
     register(type, label, name, Family.GROUP, type, extInfo);
+  }
+
+  private static void addition(String type, String label, String name) {
+    register(type, label, name, Family.ADDITION, type, type + "ExtInfo");
   }
 
   private static void register(String type, String label, String name, Family family, String edtType, String extInfo) {
@@ -115,7 +129,7 @@ public record FormItemKind(String type, String label, String name, Family family
     for (FormItemKind kind : KINDS.values()) {
       if (schema.contains(kind.type()) && (edtKinds == null || supportsEdt(edtKinds, kind))) {
         var parents = CONTAINERS.stream().filter(parent -> fits(kind.type(), parent)).toList();
-        options.add(new Option(kind.type(), kind.label(), kind.name(), parents));
+        options.add(new Option(kind.type(), kind.label(), kind.name(), parents, kind.family() == Family.ADDITION));
       }
     }
     return List.copyOf(options);
@@ -136,6 +150,9 @@ public record FormItemKind(String type, String label, String name, Family family
   /** Группы страниц, колонки и командные панели принимают элементы разных семейств. */
   public static boolean fits(String type, String parent) {
     String owner = parent == null ? "Form" : parent;
+    if (type != null && TABLE_PANELS.contains(type)) {
+      return "Table".equals(owner);
+    }
     if ("Pages".equals(owner) || "Page".equals(type)) {
       return "Pages".equals(owner) && "Page".equals(type);
     }
@@ -156,6 +173,10 @@ public record FormItemKind(String type, String label, String name, Family family
     return type != null && COMMAND_CONTAINERS.contains(type);
   }
 
-  public record Option(String type, String label, String name, List<String> parents) {
+  public static String additionType(String type) {
+    return type == null ? null : ADDITION_TYPES.get(type);
+  }
+
+  public record Option(String type, String label, String name, List<String> parents, boolean requiresSourceTable) {
   }
 }

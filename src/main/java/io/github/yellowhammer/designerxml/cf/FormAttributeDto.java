@@ -52,4 +52,7 @@ public final class FormAttributeDto {
    * синонимами оттуда же.
    */
   public String mainTable;
+
+  /** Источник данных реквизита типа «Динамический список». */
+  public FormDynamicListDto dynamicList;
 }

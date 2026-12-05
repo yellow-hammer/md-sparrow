@@ -1183,6 +1183,19 @@ class Roundtrip:
         self.ms({'op': 'cf-form-command-rename', 'formXml': form, 'oldName': 'Заполнить', 'newName': 'ЗаполнитьТовары'})
         self.ms({'op': 'cf-form-command-set', 'formXml': form, 'name': 'ЗаполнитьТовары',
                  'payloadJson': payload({'action': 'ЗаполнитьТовары'})})
+        self.ms({'op': 'cf-form-item-add', 'formXml': form, 'payloadJson': payload({
+            'type': 'SearchStringAddition', 'name': 'ОтдельныйПоиск', 'additionSource': 'ТаблицаТоваров'})})
+        self.ms({'op': 'cf-form-attribute-add', 'formXml': form, 'payloadJson': payload({
+            'name': 'СписокФормы', 'type': {'types': ['cfg:DynamicList']},
+            'dynamicList': {'mainTable': 'Catalog.Спр'}})})
+        self.ms({'op': 'cf-form-item-add', 'formXml': form, 'payloadJson': payload({
+            'type': 'Table', 'name': 'ТаблицаСписка', 'dataPath': 'СписокФормы'})})
+        if self.format in ('2.21', '2.22'):
+            for kind, name in [('RowActionsPanel', 'ДействияСтроки'),
+                               ('SelectedItemsActionsPanel', 'ДействияВыделенныхСтрок')]:
+                self.ms({'op': 'cf-form-item-add', 'formXml': form, 'parentId': table, 'payloadJson': payload({
+                    'type': kind, 'name': name, 'items': [{'type': 'Button', 'name': name + 'Заполнить',
+                    'commandName': 'Form.Command.ЗаполнитьТовары'}]})})
         self.ms({'op': 'cf-form-item-add', 'formXml': form, 'parentId': '-1', 'payloadJson': payload({
             'type': 'Button', 'name': 'КнопкаЗаполнения', 'commandName': 'Form.Command.ЗаполнитьТовары'})})
         self.ms({'op': 'cf-form-item-add', 'formXml': form, 'payloadJson': payload({
@@ -1201,6 +1214,11 @@ class Roundtrip:
         content = self.ms_read({'op': 'cf-form-content-get', 'formXml': form})
         price = next(i['id'] for t in content['items'] if t['name'] == 'ТаблицаТоваров'
                      for i in t['items'] if i['name'] == 'ТаблицаТоваровЦена')
+        self.ms({'op': 'cf-form-item-properties-set', 'formXml': form, 'payloadJson': payload([
+            {'itemId': price, 'property': 'Font',
+             'structuredValue': {'variant': 'absolute', 'faceName': 'Arial', 'height': 12, 'bold': True}},
+            {'itemId': price, 'property': 'TextColor', 'structuredValue': {'variant': 'rgb', 'color': '#234567'}},
+        ])})
         self.ms({'op': 'cf-form-event-set', 'formXml': form, 'itemId': price, 'event': 'OnChange',
                  'handler': 'ТаблицаТоваровЦенаПриИзменении'})
         module = form_dir / 'Ext' / 'Form' / 'Module.bsl'

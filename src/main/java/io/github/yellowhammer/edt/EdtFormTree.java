@@ -47,7 +47,7 @@ final class EdtFormTree {
   /** Служебные узлы элемента: у каждого свой узел, а не общий список {@code items}. */
   static final Set<String> ATTACHED = Set.of(
       "autoCommandBar", "commandBar", "extendedTooltip", "contextMenu",
-      "searchStringAddition", "viewStatusAddition", "searchControlAddition");
+      "searchStringAddition", "viewStatusAddition", "searchControlAddition", "selectedItemsActionsPanel", "rowActionsPanel");
 
   /** Элемент формы или сама форма. */
   static final class Node {

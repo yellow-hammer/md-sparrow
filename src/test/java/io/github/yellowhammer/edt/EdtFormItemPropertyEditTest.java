@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyChangeDto;
+import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 
 /**
  * Свойства элементов формы EDT правятся точечно и в записи конфигуратора.
@@ -75,6 +77,56 @@ class EdtFormItemPropertyEditTest {
     change.property = property;
     change.value = value;
     return change;
+  }
+
+  @Test
+  void editsNativeAppearanceWithoutRewritingTheRestOfTheSsl31EdtForm() throws Exception {
+    Path file = reportForm();
+    String before = Files.readString(file);
+    FormStructuredProperty old = item(EdtFormContent.read(file, model), "1012").structuredProperties.get("Font");
+    assertThat(old.variant()).isEqualTo("style");
+    assertThat(old.reference()).isEqualTo("ВажнаяНадписьШрифт");
+    assertThat(old.bold()).isNull();
+
+    FormItemPropertyChangeDto font = change("1012", "Font", null);
+    font.structuredValue = new FormStructuredProperty("system", null, "DefaultGUIFont", null,
+        new BigDecimal("11"), new BigDecimal("120"), null, false, null, null, null);
+    EdtFormItemPropertyEdit.apply(file, model, List.of(font));
+    assertThat(item(EdtFormContent.read(file, model), "1012").structuredProperties.get("Font"))
+        .isEqualTo(font.structuredValue);
+    String fontOnly = before.replaceFirst("<font>Style.ВажнаяНадписьШрифт</font>",
+        "<font>System.DefaultGUIFont</font>\n          <height>11.0</height>\n          <bold>false</bold>\n          <scale>120</scale>");
+    assertThat(Files.readString(file)).isEqualTo(fontOnly);
+
+    FormItemPropertyChangeDto color = change("1012", "TextColor", null);
+    color.structuredValue = FormStructuredProperty.color("rgb", "#123400", null);
+    EdtFormItemPropertyEdit.apply(file, model, List.of(color));
+    assertThat(item(EdtFormContent.read(file, model), "1012").structuredProperties.get("TextColor"))
+        .isEqualTo(color.structuredValue);
+    assertThat(Files.readString(file)).contains("<textColor xsi:type=\"core:ColorDef\">", "<red>18</red>", "<green>52</green>");
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change("1012", "TextColor", null)));
+    assertThat(Files.readString(file)).isEqualTo(fontOnly);
+  }
+
+  @Test
+  void changesOnlyTheEdtPictureReference() throws Exception {
+    Path file = reportForm();
+    String before = Files.readString(file);
+    FormItemPropertyChangeDto change = change("506", "Picture", null);
+    change.structuredValue = FormStructuredProperty.picture("StdPicture.DialogExclamation");
+
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change));
+
+    assertThat(Files.readString(file)).isEqualTo(before.replaceFirst("<picture>CommonPicture\\.СохранитьКак</picture>",
+        "<picture>StdPicture.DialogExclamation</picture>"));
+    assertThat(item(EdtFormContent.read(file, model), "506").structuredProperties.get("Picture"))
+        .isEqualTo(change.structuredValue);
+  }
+
+  private Path reportForm() throws IOException {
+    Path source = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "CommonForms",
+        "ФормаОтчета", "Form.form");
+    return Files.copy(source, workDir.resolve("Form.form"));
   }
 
   private static FormItemDto item(FormContentDto content, String id) {

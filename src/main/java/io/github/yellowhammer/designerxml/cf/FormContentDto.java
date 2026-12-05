@@ -42,8 +42,14 @@ public final class FormContentDto {
    */
   public Map<String, String> properties = new LinkedHashMap<>();
 
+  /** Записанные значения цветов, шрифтов и картинок. */
+  public Map<String, FormStructuredProperty> structuredProperties = new LinkedHashMap<>();
+
   /** Команды, исключённые из состава формы ({@code CommandSet/ExcludedCommand}). */
   public List<String> excludedCommands = new ArrayList<>();
+
+  /** Настройки команд панели навигации и командной панели. */
+  public List<FormCommandInterface.Item> commandInterface = new ArrayList<>();
 
   /** Дерево элементов формы в порядке файла. */
   public List<FormItemDto> items = new ArrayList<>();

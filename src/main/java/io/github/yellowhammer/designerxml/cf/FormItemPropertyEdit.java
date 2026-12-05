@@ -97,7 +97,7 @@ public final class FormItemPropertyEdit {
   private static Optional<XmlGranularPatch.Replacement> replacement(
     String xml,
     Map<String, List<FormItemPropertyDto>> dictionary,
-    FormItemPropertyChangeDto change) {
+    FormItemPropertyChangeDto change) throws IOException {
     String itemId = change.itemId == null ? null : required(change.itemId, "itemId");
     String name = required(change.property, "property");
     FormItemRegion item = findItem(xml, itemId);
@@ -108,14 +108,32 @@ public final class FormItemPropertyEdit {
       throw new IllegalArgumentException("свойство " + name + " записано атрибутом, точечная запись его не меняет");
     }
     MdObjectXmlRegions.Region current = item.properties().get(name);
+    boolean appearance = FormStructuredProperty.supportedKind(spec.kind);
+    FormStructuredProperty value = change.structuredValue;
+    if (value != null && (!appearance || change.value != null)) {
+      throw new IllegalArgumentException("Свойство " + name + " не принимает такое составное значение.");
+    }
+    if (appearance && !change.clearing()) {
+      if (value == null && "color".equals(spec.kind)) {
+        value = FormAppearance.readColor(change.value);
+      }
+      if (value == null) {
+        throw new IllegalArgumentException("Свойство " + name + " требует составное типизированное значение.");
+      }
+      value = value.validated(spec.kind, spec.values, spec.fields);
+    }
+    if (current != null && value != null && "picture".equals(spec.kind)) {
+      return Optional.of(FormAppearance.replacePictureReference(xml, current.start(), value));
+    }
     boolean localized = "localString".equals(spec.kind) || "formattedString".equals(spec.kind);
     if (localized && current != null) {
       return FormLocalizedProperty.change(xml, current.start(), current.end(), change.value);
     }
-    if (change.value == null || localized && change.value.isEmpty()) {
+    if (change.clearing() && (change.value == null || localized || appearance)) {
       return current == null ? Optional.empty() : Optional.of(FormLocalizedProperty.remove(xml, current.start(), current.end()));
     }
-    String elementXml = elementXml(spec, name, change.value);
+    String elementXml = value == null ? elementXml(spec, name, change.value)
+      : FormAppearance.element(xml, name, spec.kind, value);
     if (current != null) {
       return Optional.of(new XmlGranularPatch.Replacement(
         current.start(),
@@ -205,17 +223,29 @@ public final class FormItemPropertyEdit {
     FormContentDto content = FormContentRead.read(bytes, version);
     for (FormItemPropertyChangeDto change : changes) {
       Map<String, String> properties = content.properties;
+      Map<String, FormStructuredProperty> structured = content.structuredProperties;
       if (change.itemId != null) {
         FormItemDto item = findItem(content.items, change.itemId);
         if (item == null) {
           throw new IllegalStateException("после записи в форме нет элемента " + change.itemId);
         }
         properties = item.properties;
+        structured = item.structuredProperties;
       }
       String written = properties.get(change.property);
-      if (!sameValue(written, change.value)) {
+      FormStructuredProperty appearance = structured.get(change.property);
+      boolean matches;
+      if (change.structuredValue != null) {
+        matches = change.structuredValue.equals(appearance);
+      } else if (appearance != null && change.value != null) {
+        matches = appearance.equals(FormAppearance.readColor(change.value));
+      } else {
+        matches = appearance == null && sameValue(written, change.value);
+      }
+      if (!matches) {
         throw new IllegalStateException(
-          "свойство " + change.property + " записано как " + written + ", а ожидали " + change.value);
+          "свойство " + change.property + " записано как " + (appearance == null ? written : appearance)
+            + ", а ожидали " + (change.structuredValue == null ? change.value : change.structuredValue));
       }
     }
   }

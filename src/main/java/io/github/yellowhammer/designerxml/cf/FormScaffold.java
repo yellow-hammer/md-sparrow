@@ -229,6 +229,7 @@ public final class FormScaffold {
     body.append("\t<AutoCommandBar name=\"ФормаКоманднаяПанель\" id=\"-1\"/>").append(eol);
     IdCounter ids = new IdCounter();
     if (!definition.items.isEmpty()) {
+      FormItemStructureEdit.checkAdditionSources(definition.items, ignored -> false);
       body.append("\t<ChildItems>").append(eol);
       Set<String> kinds = FormItemPropertyDictionary.itemKinds(version);
       for (FormItemDef item : definition.items) {
@@ -414,13 +415,17 @@ public final class FormScaffold {
     if (kind.family() == FormItemKind.Family.FIELD) {
       textElement(out, "DataPath", item.dataPath, in, eol);
     }
+    if (kind.family() == FormItemKind.Family.ADDITION) {
+      appendAdditionSource(out, item.additionSource(), FormItemKind.additionType(tag), in, eol);
+    }
     if (item.title != null) {
       appendTitle(out, item.title, in, eol);
     }
     if ("RadioButtonField".equals(tag) && version.compareTo(SchemaVersion.V2_21) < 0) {
       textElement(out, "RadioButtonType", "Auto", in, eol);
     }
-    if (kind.family() == FormItemKind.Family.FIELD || kind.family() == FormItemKind.Family.DECORATION) {
+    if (kind.family() == FormItemKind.Family.FIELD || kind.family() == FormItemKind.Family.DECORATION
+      || kind.family() == FormItemKind.Family.ADDITION) {
       appendContextMenu(out, item.name, ids, in, eol);
     }
     appendTooltip(out, item.name, ids, in, eol);
@@ -476,13 +481,17 @@ public final class FormScaffold {
     String name = table + suffix;
     out.append(pad).append('<').append(tag).append(" name=\"").append(escape(name))
       .append("\" id=\"").append(ids.next()).append("\">").append(eol);
-    out.append(pad).append("\t<AdditionSource>").append(eol);
-    out.append(pad).append("\t\t<Item>").append(escape(table)).append("</Item>").append(eol);
-    out.append(pad).append("\t\t<Type>").append(type).append("</Type>").append(eol);
-    out.append(pad).append("\t</AdditionSource>").append(eol);
+    appendAdditionSource(out, table, type, pad + "\t", eol);
     appendContextMenu(out, name, ids, pad + "\t", eol);
     appendTooltip(out, name, ids, pad + "\t", eol);
     out.append(pad).append("</").append(tag).append('>').append(eol);
+  }
+
+  static void appendAdditionSource(StringBuilder out, String table, String type, String pad, String eol) {
+    out.append(pad).append("<AdditionSource>").append(eol);
+    textElement(out, "Item", table, pad + "\t", eol);
+    textElement(out, "Type", type, pad + "\t", eol);
+    out.append(pad).append("</AdditionSource>").append(eol);
   }
 
   private static void appendTooltip(StringBuilder out, String name, IdCounter ids, String pad, String eol) {
@@ -627,6 +636,7 @@ public final class FormScaffold {
     String title;
     String direction;
     String commandName;
+    String additionSource;
     List<FormItemDef> items = new ArrayList<>();
     private boolean dynamicListTable;
 
@@ -648,6 +658,11 @@ public final class FormScaffold {
     /** Ссылка на команду кнопки. */
     public String commandName() {
       return commandName;
+    }
+
+    /** Имя таблицы, от которой работает отдельное дополнение. */
+    public String additionSource() {
+      return additionSource;
     }
 
     /** Путь к данным; {@code null}, если не задан. */
@@ -723,6 +738,10 @@ public final class FormScaffold {
       out.dataPath = dataPath == null ? null : String.valueOf(dataPath);
       Object commandName = map.get("commandName");
       out.commandName = commandName == null ? null : String.valueOf(commandName);
+      if (map.get("additionSource") instanceof String source) {
+        CatalogNameConstraints.check(source);
+        out.additionSource = source;
+      }
       Object title = map.get("title");
       out.title = title == null ? null : String.valueOf(title);
       Object direction = map.get("direction");

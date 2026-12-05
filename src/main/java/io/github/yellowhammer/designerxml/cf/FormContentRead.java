@@ -73,8 +73,9 @@ public final class FormContentRead {
   private static FormContentDto readForm(Object form) {
     FormContentDto dto = new FormContentDto();
     dto.title = titleText(form);
-    dto.properties = writtenProperties(form);
+    dto.properties = writtenProperties(form, dto.structuredProperties);
     dto.events = readEvents(form);
+    dto.commandInterface = FormCommandInterface.readDesigner(form);
     dto.items = readItems(form);
 
     Object attributes = JaxbReflect.getOptional(form, "getAttributes");
@@ -117,9 +118,13 @@ public final class FormContentRead {
     dto.type = MdTypeDescriptionBridge.read(JaxbReflect.getOptional(attribute, "getType"));
     dto.main = JaxbReflect.getBooleanOptional(attribute, "isMainAttribute");
     Object settings = JaxbReflect.getOptional(attribute, "getSettings");
-    if (settings != null) {
-      Object mainTable = JaxbReflect.getOptional(settings, "getMainTable");
-      dto.mainTable = mainTable == null ? null : String.valueOf(mainTable);
+    if (FormDynamicListDto.in(dto.type)) {
+      dto.dynamicList = settings == null ? FormDynamicListDto.defaults() : FormDynamicListDto.read(
+        JaxbReflect.getStringOptional(settings, "getMainTable"),
+        (Boolean) JaxbReflect.getOptional(settings, "isManualQuery"),
+        JaxbReflect.getStringOptional(settings, "getQueryText"),
+        !Boolean.FALSE.equals(JaxbReflect.getOptional(settings, "isDynamicDataRead")));
+      dto.mainTable = dto.dynamicList.mainTable();
     }
     Object columns = JaxbReflect.getOptional(attribute, "getColumns");
     if (columns != null) {
@@ -144,7 +149,9 @@ public final class FormContentRead {
     "ExtendedTooltip",
     "SearchStringAddition",
     "ViewStatusAddition",
-    "SearchControlAddition");
+    "SearchControlAddition",
+    "SelectedItemsActionsPanel",
+    "RowActionsPanel");
 
   private static List<FormItemDto> readItems(Object owner) {
     List<FormItemDto> out = new java.util.ArrayList<>();
@@ -171,6 +178,10 @@ public final class FormContentRead {
     dto.id = decimalText(JaxbReflect.getOptional(item, "getId"));
     dto.title = titleText(item);
     dto.dataPath = JaxbReflect.getStringOptional(item, "getDataPath");
+    Object additionSource = JaxbReflect.getOptional(item, "getAdditionSource");
+    if (additionSource != null) {
+      dto.additionSource = JaxbReflect.getStringOptional(additionSource, "getItem");
+    }
     dto.group = enumText(JaxbReflect.getOptional(item, "getGroup"));
     dto.showTitle = enumOrBoolText(item, "ShowTitle");
     dto.titleLocation = enumText(JaxbReflect.getOptional(item, "getTitleLocation"));
@@ -184,7 +195,7 @@ public final class FormContentRead {
     dto.verticalStretch = enumOrBoolText(item, "VerticalStretch");
     dto.choicePresentation = choicePresentation(item);
     dto.events = readEvents(item);
-    dto.properties = writtenProperties(item);
+    dto.properties = writtenProperties(item, dto.structuredProperties);
     dto.items = readItems(item);
     return dto;
   }
@@ -195,7 +206,8 @@ public final class FormContentRead {
    * <p>Типизированных полей DTO хватает на отрисовку, а палитре нужен весь набор: свойства у видов
    * элементов разные, поэтому обходим модель, а не перечисляем их руками.
    */
-  private static java.util.Map<String, String> writtenProperties(Object item) {
+  private static java.util.Map<String, String> writtenProperties(Object item,
+    java.util.Map<String, FormStructuredProperty> structured) {
     java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
     for (Class<?> c = item.getClass(); c != null && !c.equals(Object.class); c = c.getSuperclass()) {
       for (java.lang.reflect.Field field : c.getDeclaredFields()) {
@@ -207,10 +219,14 @@ public final class FormContentRead {
           continue;
         }
         String name = element != null ? element.name() : attribute.name();
-        if (out.containsKey(name)) {
+        if (out.containsKey(name) || structured.containsKey(name)) {
           continue;
         }
         Object value = fieldValue(field, item);
+        FormStructuredProperty appearance = FormAppearance.read(FormAppearance.kind(name, field.getType()), value);
+        if (appearance != null) {
+          structured.put(name, appearance);
+        }
         String text = scalarText(value);
         if (text != null) {
           out.put(name, text);

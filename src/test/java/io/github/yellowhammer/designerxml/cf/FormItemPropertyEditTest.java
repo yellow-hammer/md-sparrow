@@ -25,6 +25,7 @@ import io.github.yellowhammer.designerxml.SchemaVersion;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,6 +59,79 @@ class FormItemPropertyEditTest {
     dto.property = property;
     dto.value = value;
     return dto;
+  }
+
+  private static FormItemPropertyChangeDto appearance(String name, FormStructuredProperty value) {
+    FormItemPropertyChangeDto change = change("1012", name, null);
+    change.structuredValue = value;
+    return change;
+  }
+
+  @Test
+  void editsNativeAppearanceWithoutRewritingTheRestOfTheSsl31Form() throws Exception {
+    Path file = reportForm();
+    String before = text(file);
+    FormStructuredProperty old = appearanceOnButton(file, VERSION, "Font");
+    assertThat(old.variant()).isEqualTo("style");
+    assertThat(old.reference()).isEqualTo("ВажнаяНадписьШрифт");
+    assertThat(old.bold()).isNull();
+    FormStructuredProperty font = new FormStructuredProperty("system", null, "DefaultGUIFont", null,
+      new BigDecimal("10.5"), null, null, false, null, null, null);
+
+    FormItemPropertyEdit.apply(file, VERSION, List.of(appearance("Font", font)));
+
+    assertThat(appearanceOnButton(file, VERSION, "Font")).isEqualTo(font);
+    String fontOnly = before.replaceFirst("<Font ref=\"style:ВажнаяНадписьШрифт\" kind=\"StyleItem\"/>",
+      "<Font ref=\"sys:DefaultGUIFont\" height=\"10.5\" bold=\"false\" kind=\"WindowsFont\"/>");
+    assertThat(text(file)).isEqualTo(fontOnly);
+
+    FormStructuredProperty color = FormStructuredProperty.color("rgb", "#0a1bc3", null);
+    FormItemPropertyEdit.apply(file, VERSION, List.of(appearance("TextColor", color)));
+    assertThat(appearanceOnButton(file, VERSION, "TextColor")).isEqualTo(color);
+    assertThat(text(file)).contains("<TextColor>#0A1BC3</TextColor>");
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change("1012", "TextColor", null)));
+    assertThat(text(file)).isEqualTo(fontOnly);
+  }
+
+  @Test
+  void advertisesAndValidatesTheFieldsOfTheSelectedDesignerVersion() throws Exception {
+    Path file = reportForm();
+    String before = text(file);
+    FormStructuredProperty font = new FormStructuredProperty("auto", null, null, null, null, null,
+      new BigDecimal("1.25"), true, null, null, null);
+    assertThatThrownBy(() -> FormItemPropertyEdit.apply(file, VERSION, List.of(appearance("Font", font))))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("форматом формы");
+    assertThat(text(file)).isEqualTo(before);
+
+    Files.writeString(file, before.replace("version=\"2.20\"", "version=\"2.21\""));
+    FormItemPropertyEdit.apply(file, SchemaVersion.V2_21, List.of(appearance("Font", font)));
+    assertThat(appearanceOnButton(file, SchemaVersion.V2_21, "Font")).isEqualTo(font);
+    assertThat(text(file)).contains("kind=\"AutoFont\" lineHeight=\"1.25\"");
+  }
+
+  @Test
+  void changesOnlyTheDesignerPictureReference() throws Exception {
+    Path file = reportForm();
+    String before = text(file);
+    FormItemPropertyChangeDto change = change("506", "Picture", null);
+    change.structuredValue = FormStructuredProperty.picture("StdPicture.DialogExclamation");
+
+    FormItemPropertyEdit.apply(file, VERSION, List.of(change));
+
+    assertThat(text(file)).isEqualTo(before.replaceFirst("<xr:Ref>CommonPicture\\.СохранитьКак</xr:Ref>",
+      "<xr:Ref>StdPicture.DialogExclamation</xr:Ref>"));
+    assertThat(item(FormContentRead.read(file, VERSION), "СохранитьВариантКак").structuredProperties.get("Picture"))
+      .isEqualTo(change.structuredValue);
+  }
+
+  private FormStructuredProperty appearanceOnButton(Path file, SchemaVersion version, String name) throws Exception {
+    return item(FormContentRead.read(file, version), "СдвинутьПериодНазад1").structuredProperties.get(name);
+  }
+
+  private Path reportForm() throws Exception {
+    Path source = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "CommonForms", "ФормаОтчета",
+      "Ext", "Form.xml");
+    return Files.copy(source, tempDir.resolve("Form.xml"));
   }
 
   private static FormItemDto item(FormContentDto content, String name) {

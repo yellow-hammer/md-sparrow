@@ -405,7 +405,9 @@ final class ReadJsonCmd implements Callable<Integer> {
       case "cf-form-item-properties": {
         // Без версии формата палитру спрашивают для формы EDT: свойства у неё свои
         return gson.toJson(p.schemaVersion == null || p.schemaVersion.isBlank()
-          ? EdtFormItemProperties.all(EdtModel.bundled())
+          ? p.formXml == null || p.formXml.isBlank()
+            ? EdtFormItemProperties.all(EdtModel.bundled())
+            : EdtFormItemProperties.all(EdtModel.bundled(), p.reqPath(p.formXml, "formXml"))
           : FormItemPropertyDictionary.forVersion(p.version()));
       }
       case "cf-form-item-kinds": {
