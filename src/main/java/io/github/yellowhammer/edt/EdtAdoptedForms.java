@@ -38,7 +38,7 @@ final class EdtAdoptedForms {
 
   static void ensureEditable(Path formFile) {
     Path directory = formFile.toAbsolutePath().normalize().getParent();
-    if (Path.of(BASE_FORM).equals(directory.getFileName())
+    if (directory.endsWith(BASE_FORM)
         && Files.isRegularFile(directory.resolveSibling(FORM_FILE))) {
       throw new IllegalArgumentException("Сохранённая форма BaseForm доступна только для чтения.");
     }
