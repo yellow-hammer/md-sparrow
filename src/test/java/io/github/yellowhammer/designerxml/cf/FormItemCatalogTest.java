@@ -58,7 +58,7 @@ class FormItemCatalogTest {
     assertThat(options).extracting(FormItemKind.Option::type)
       .contains("SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
     String id = FormItemStructureEdit.add(form, version, null, null, allKinds(options).toString());
-    checkKinds(FormContentRead.read(form, version), options);
+    checkKinds(FormContentRead.read(form, version), options, true);
     FormItemStructureEdit.delete(form, version, id);
     assertThat(Files.readString(form)).isEqualTo(GoldenScaffold.generateFormContent(version));
   }
@@ -82,7 +82,7 @@ class FormItemCatalogTest {
     assertThat(options).extracting(FormItemKind.Option::type)
       .contains("SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
     String id = EdtFormItemStructureEdit.add(form, model, null, null, allKinds(options).toString());
-    checkKinds(EdtFormContent.read(form, model), options);
+    checkKinds(EdtFormContent.read(form, model), options, false);
     EdtFormItemStructureEdit.delete(form, model, id);
     assertThat(Files.readString(form)).isEqualTo(before);
   }
@@ -187,14 +187,14 @@ class FormItemCatalogTest {
     return item;
   }
 
-  private static void checkKinds(FormContentDto form, List<FormItemKind.Option> options) {
+  private static void checkKinds(FormContentDto form, List<FormItemKind.Option> options, boolean designer) {
     List<FormItemDto> items = new ArrayList<>();
     collect(form.items, items);
     for (FormItemKind.Option kind : options) {
       assertThat(items).filteredOn(item -> ("Проверка" + kind.type()).equals(item.name)).singleElement()
         .satisfies(item -> {
           assertThat(item.type).isEqualToIgnoringCase(kind.type());
-          assertThat(item.attached).isFalse();
+          assertThat(item.attached).isEqualTo(designer && FormItemKind.tableActionPanel(kind.type()));
         });
     }
   }

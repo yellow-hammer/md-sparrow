@@ -173,6 +173,10 @@ public record FormItemKind(String type, String label, String name, Family family
     return type != null && COMMAND_CONTAINERS.contains(type);
   }
 
+  public static boolean tableActionPanel(String type) {
+    return type != null && TABLE_PANELS.contains(type);
+  }
+
   public static String additionType(String type) {
     return type == null ? null : ADDITION_TYPES.get(type);
   }

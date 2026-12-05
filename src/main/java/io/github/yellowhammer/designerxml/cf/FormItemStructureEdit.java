@@ -114,7 +114,7 @@ public final class FormItemStructureEdit {
       FormScaffold.IdCounter ids = new FormScaffold.IdCounter(tree.maxId());
       created[0] = String.valueOf(tree.maxId() + 1);
       String eol = XmlLines.newline(xml);
-      Insertion at = insertion(xml, tree, parent, beforeId);
+      Insertion at = insertion(xml, tree, parent, beforeId, item.type());
       if (item.hasBoundTable()) {
         item.resolveDynamicLists(FormContentRead.read(xml.getBytes(StandardCharsets.UTF_8), version).attributes);
       }
@@ -201,14 +201,14 @@ public final class FormItemStructureEdit {
         throw new IllegalArgumentException("Элемент нельзя перенести в самого себя.");
       }
       checkPlacement(parent, node.type);
-      if (itemId.equals(beforeId)) {
+      if (itemId.equals(beforeId) || node.attached && parent == node.parent) {
         return List.of();
       }
-      boolean alone = node.parent.items.size() == 1;
+      boolean alone = !node.attached && node.parent.items.size() == 1;
       if (alone && parent == node.parent) {
         return List.of();
       }
-      Insertion at = insertion(xml, tree, parent, beforeId);
+      Insertion at = insertion(xml, tree, parent, beforeId, node.type);
       int from = lineStart(xml, node.start);
       String block = reindent(xml.substring(from, lineEnd(xml, node.end)), at.depth - indent(xml, node.start));
       return List.of(removal(xml, node), at.replacement(block));
@@ -339,7 +339,7 @@ public final class FormItemStructureEdit {
     if (node == null) {
       throw new IllegalArgumentException("В форме нет элемента с номером " + itemId + ".");
     }
-    if (node.attached) {
+    if (node.attached && !FormItemKind.tableActionPanel(node.type)) {
       throw new IllegalArgumentException("Служебный узел " + node.name + " правится вместе со своим элементом.");
     }
     return node;
@@ -382,6 +382,12 @@ public final class FormItemStructureEdit {
     checkPlacement(parentType, null, item.type());
     if (!item.items().isEmpty() && !container(item.type())) {
       throw new IllegalArgumentException("Элемент " + item.name() + " не содержит элементов.");
+    }
+    Set<String> panels = new HashSet<>();
+    for (FormScaffold.FormItemDef child : item.items()) {
+      if (FormItemKind.tableActionPanel(child.type()) && !panels.add(child.type())) {
+        throw new IllegalArgumentException("У таблицы уже есть панель " + child.type() + ".");
+      }
     }
     item.items().forEach(child -> checkTreePlacement(item.type(), child, supported));
   }
@@ -510,7 +516,28 @@ public final class FormItemStructureEdit {
     }
   }
 
-  private static Insertion insertion(String xml, FormTree tree, FormTree.Node parent, String beforeId) {
+  private static Insertion insertion(String xml, FormTree tree, FormTree.Node parent, String beforeId, String type) {
+    if (FormItemKind.tableActionPanel(type)) {
+      if (parent.attachedNodes.stream().anyMatch(node -> type.equals(node.type))
+          || parent.items.stream().anyMatch(node -> type.equals(node.type))) {
+        throw new IllegalArgumentException("У таблицы уже есть панель " + type + ".");
+      }
+      if (xml.charAt(parent.end - 2) == '/') {
+        String eol = XmlLines.newline(xml);
+        String tabs = "\t".repeat(indent(xml, parent.start));
+        return new Insertion(parent.end - 2, parent.end, tabs.length() + 1,
+          ">" + eol, tabs + "</Table>");
+      }
+      int at = "SelectedItemsActionsPanel".equals(type) ? parent.attachedNodes.stream()
+        .filter(node -> "RowActionsPanel".equals(node.type)).mapToInt(node -> node.start).findFirst().orElse(-1) : -1;
+      if (at < 0) {
+        at = parent.eventsStart >= 0 ? parent.eventsStart : parent.childItemsStart;
+      }
+      if (at < 0) {
+        at = xml.lastIndexOf("</", parent.end - 1);
+      }
+      return new Insertion(lineStart(xml, at), indent(xml, parent.start) + 1, "", "");
+    }
     boolean before = beforeId != null && !beforeId.isBlank();
     if (parent.childItemsStart >= 0) {
       int depth = indent(xml, parent.childItemsStart) + 1;
@@ -555,7 +582,7 @@ public final class FormItemStructureEdit {
   /** Строки элемента; последний элемент уносит с собой и пустой теперь {@code ChildItems}. */
   private static XmlGranularPatch.Replacement removal(String xml, FormTree.Node node) {
     FormTree.Node parent = node.parent;
-    if (parent.items.size() == 1) {
+    if (!node.attached && parent.items.size() == 1) {
       return new XmlGranularPatch.Replacement(
         lineStart(xml, parent.childItemsStart), lineEnd(xml, parent.childItemsEnd), "");
     }
