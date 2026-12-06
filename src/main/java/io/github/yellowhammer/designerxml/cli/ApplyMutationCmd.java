@@ -61,6 +61,7 @@ import io.github.yellowhammer.designerxml.cf.ExternalArtifactMutations;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesEdit;
 import io.github.yellowhammer.designerxml.cf.FormCompositionEdit;
+import io.github.yellowhammer.designerxml.cf.FormCommandInterface;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyChangeDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyEdit;
 import io.github.yellowhammer.designerxml.cf.FormItemStructureEdit;
@@ -288,6 +289,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
     "cf-form-parameter-rename",
     "cf-form-parameter-set",
     "cf-form-event-set",
+    "cf-form-command-interface-edit",
     "cf-dcs-template-add",
     "cf-dcs-template-remove",
     "init-empty-cfe",
@@ -565,6 +567,9 @@ final class ApplyMutationCmd implements Callable<Integer> {
         return "OK";
       case "cf-form-event-set":
         EdtFormCompositionEdit.setEvent(form, model, p.itemId, p.req(p.event, "event"), p.handler, p.callType);
+        return "OK";
+      case "cf-form-command-interface-edit":
+        EdtFormCompositionEdit.editCommandInterface(form, model, p.req(p.payloadJson, "payloadJson"));
         return "OK";
       default:
         return null;
@@ -1496,6 +1501,9 @@ final class ApplyMutationCmd implements Callable<Integer> {
       case "cf-form-event-set":
         FormCompositionEdit.setEvent(
           p.reqPath(p.formXml, "formXml"), p.version(), p.itemId, p.req(p.event, "event"), p.handler, p.callType);
+        return "OK";
+      case "cf-form-command-interface-edit":
+        FormCommandInterface.edit(p.reqPath(p.formXml, "formXml"), p.version(), p.req(p.payloadJson, "payloadJson"));
         return "OK";
       case "bsp-external-version-set":
         BspVersions.setExternalVersion(p.reqPath(p.moduleFile, "moduleFile"), p.req(p.name, "name"));

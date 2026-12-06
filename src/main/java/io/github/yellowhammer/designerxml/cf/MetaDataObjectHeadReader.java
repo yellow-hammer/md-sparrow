@@ -22,37 +22,55 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamException;
 
-/**
- * Лёгкое чтение атрибутов корневого {@code MetaDataObject} без полного парсинга.
- */
+/** Чтение версии формата из корневого элемента выгрузки. */
 public final class MetaDataObjectHeadReader {
-
-  private static final int HEAD_BYTES = 65536;
-  private static final Pattern VERSION_RE =
-    Pattern.compile("<(?:[\\w.-]+:)?MetaDataObject\\b[^>]*\\bversion\\s*=\\s*\"([^\"]+)\"");
 
   private MetaDataObjectHeadReader() {
   }
 
-  /**
-   * Значение {@code version} у корневого элемента (например {@code "2.21"}).
-   */
-  public static String readMetaDataObjectVersion(Path configurationXml) throws IOException {
-    String head;
-    try (var input = Files.newInputStream(configurationXml)) {
-      head = new String(input.readNBytes(HEAD_BYTES), StandardCharsets.UTF_8);
+  /** Значение атрибута version в описании объекта метаданных. */
+  public static String readMetaDataObjectVersion(Path file) throws IOException {
+    return readVersion(file, false);
+  }
+
+  /** Флаг версии описания или управляемой формы. Форма без версии наследует формат проекта. */
+  public static String readFileSchemaFlag(Path file) throws IOException {
+    String version = readVersion(file, true);
+    return version.isEmpty() ? "" : toSchemaVersionFlag(version);
+  }
+
+  private static String readVersion(Path file, boolean allowForm) throws IOException {
+    var factory = XMLInputFactory.newFactory();
+    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+    try (var input = Files.newInputStream(file)) {
+      var reader = factory.createXMLStreamReader(input);
+      try {
+        reader.nextTag();
+        String root = reader.getLocalName();
+        boolean form = allowForm && "Form".equals(root);
+        if (!form && !"MetaDataObject".equals(root)) {
+          throw new IOException("Неизвестный корневой элемент " + root + " в " + file);
+        }
+        String version = reader.getAttributeValue(null, "version");
+        if (version == null && form) {
+          return "";
+        }
+        if (version == null || version.isBlank()) {
+          throw new IOException("В начале файла нет атрибута version у " + root + ".");
+        }
+        return version.trim();
+      } finally {
+        reader.close();
+      }
+    } catch (XMLStreamException error) {
+      throw new IOException("Не удалось прочитать формат файла " + file, error);
     }
-    Matcher m = VERSION_RE.matcher(head);
-    if (!m.find()) {
-      throw new IOException("В начале файла нет атрибута version у MetaDataObject.");
-    }
-    return m.group(1).trim();
   }
 
   /**

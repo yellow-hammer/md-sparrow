@@ -43,6 +43,10 @@ on:
         type: boolean
         required: false
         default: true
+      roundtrip_scenarios:
+        description: 'Сценарии проверки через запятую (например forms). Пусто — все сценарии'
+        required: false
+        default: ''
 
 concurrency:
   group: golden-snapshots
@@ -212,10 +216,13 @@ jobs:
         if: ${{ !cancelled() && inputs.roundtrip && needs.jar.result == 'success' && steps.platform.outcome == 'success' }}
         env:
           BIN: ${{ steps.platform.outputs.bin }}
+          ROUNDTRIP_SCENARIOS: ${{ inputs.roundtrip_scenarios }}
         run: |
           JAR=$(ls md-sparrow-jar/*-all.jar | head -1)
+          ARGS=()
+          if [ -n "$ROUNDTRIP_SCENARIOS" ]; then ARGS+=(--scenarios "$ROUNDTRIP_SCENARIOS"); fi
           python3 tools/golden-snapshots/roundtrip.py --jar "$JAR" --bin "$BIN" \
-            --work "$RUNNER_TEMP/roundtrip" --out "roundtrip-out"
+            --work "$RUNNER_TEMP/roundtrip" --out "roundtrip-out" "${ARGS[@]}"
 
       - name: Загрузить отчёт проверки загрузкой
         if: ${{ !cancelled() && inputs.roundtrip }}

@@ -60,7 +60,9 @@ import io.github.yellowhammer.designerxml.cf.ConfigurationPropertiesEdit;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary;
+import io.github.yellowhammer.designerxml.cf.FormItemKind;
 import io.github.yellowhammer.designerxml.cf.FormContentRead;
+import io.github.yellowhammer.designerxml.cf.FormListSchema;
 import io.github.yellowhammer.designerxml.cf.GoldenScaffold;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesEdit;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesDto;
@@ -72,6 +74,7 @@ import io.github.yellowhammer.edt.EdtConfigurationProperties;
 import io.github.yellowhammer.edt.EdtExchangePlanContent;
 import io.github.yellowhammer.edt.EdtFormContent;
 import io.github.yellowhammer.edt.EdtFormItemProperties;
+import io.github.yellowhammer.edt.EdtFormItemStructureEdit;
 import io.github.yellowhammer.edt.EdtSubsystemCommandInterface;
 import io.github.yellowhammer.edt.EdtLayout;
 import io.github.yellowhammer.designerxml.cf.AdoptedStates;
@@ -193,6 +196,7 @@ final class ReadJsonCmd implements Callable<Integer> {
     "external-artifact-properties-get",
     "cf-form-content-get",
     "cf-form-item-properties",
+    "cf-form-item-kinds",
     "cf-form-standard-commands",
     "cf-dcs-info",
     "cf-dcs-settings-info",
@@ -302,8 +306,7 @@ final class ReadJsonCmd implements Callable<Integer> {
       }
       case "cf-metadata-file-info": {
         Path file = p.reqPath(p.objectXml, "objectXml");
-        String version = MetaDataObjectHeadReader.readMetaDataObjectVersion(file);
-        String schema = MetaDataObjectHeadReader.toSchemaVersionFlag(version);
+        String schema = MetaDataObjectHeadReader.readFileSchemaFlag(file);
         boolean extension = "Configuration.xml".equalsIgnoreCase(file.getFileName().toString())
           && ObjectBelongingReader.read(file) != null;
         return gson.toJson(Map.of("schemaVersion", schema, "configurationExtension", extension));
@@ -402,11 +405,26 @@ final class ReadJsonCmd implements Callable<Integer> {
       case "cf-form-item-properties": {
         // Без версии формата палитру спрашивают для формы EDT: свойства у неё свои
         return gson.toJson(p.schemaVersion == null || p.schemaVersion.isBlank()
-          ? EdtFormItemProperties.all(EdtModel.bundled())
+          ? p.formXml == null || p.formXml.isBlank()
+            ? EdtFormItemProperties.all(EdtModel.bundled())
+            : EdtFormItemProperties.all(EdtModel.bundled(), p.reqPath(p.formXml, "formXml"))
           : FormItemPropertyDictionary.forVersion(p.version()));
+      }
+      case "cf-form-item-kinds": {
+        return gson.toJson(EdtLayout.isFormFile(p.formXml)
+          ? EdtFormItemStructureEdit.itemKinds(p.reqPath(p.formXml, "formXml"), EdtModel.bundled())
+          : FormItemKind.available(p.version(), null));
       }
       case "cf-form-standard-commands": {
         return gson.toJson(StandardCommandLabels.dto());
+      }
+      case "cf-form-list-schema": {
+        var input = gson.fromJson(p.req(p.payloadJson, "payloadJson"), FormListSchema.Input.class);
+        return gson.toJson(FormListSchema.create(p.req(p.name, "name"), input, p.version()));
+      }
+      case "cf-form-list-settings-preview": {
+        var edit = gson.fromJson(p.req(p.payloadJson, "payloadJson"), FormListSchema.Edit.class);
+        return gson.toJson(FormListSchema.preview(p.req(p.name, "name"), edit));
       }
       case "cf-form-content-get": {
         java.nio.file.Path form = p.reqPath(p.formXml, "formXml");

@@ -64,6 +64,26 @@ class EdtFormContentTest {
     assertThat(designerCf).exists();
   }
 
+  @Test
+  void currenciesElementReadsGroupDirectionAndChoiceCaptions() throws Exception {
+    String form = "Catalogs/Валюты/Forms/ФормаЭлемента/";
+    FormContentDto edt = EdtFormContent.read(edtSource.resolve(form + "Form.form"), model);
+    FormContentDto xml = FormContentRead.read(designerCf.resolve(form + "Ext/Form.xml"), SchemaVersion.V2_21);
+    for (FormContentDto content : List.of(edt, xml)) {
+      Map<String, FormItemDto> elements = new java.util.HashMap<>();
+      collect(content.items, elements);
+      assertThat(elements.get("ГруппаСпособУстановкиКурса").group).isEqualTo("Vertical");
+      assertThat(elements.get("ГруппаШапка").group).isEqualTo("Vertical");
+      FormItemDto formula = elements.get("ФормулаРасчетаКурса");
+      assertThat(formula.width).isEqualTo("35");
+      assertThat(formula.horizontalStretch).isEqualTo("false");
+      assertThat(elements.get("КурсВалютыВводитсяВручную").choicePresentation).isEqualTo("вводится вручную");
+      assertThat(elements.get("КурсВалютыЗагружаетсяИзИнтернета").choicePresentation).isEqualTo("загружается из Интернета");
+      assertThat(elements.get("КурсВалютыСвязанСКурсомДругойВалюты").choicePresentation).isEqualTo("связан с курсом другой валюты:");
+      assertThat(elements.get("КурсВалютыРассчитываетсяПоФормуле").choicePresentation).isEqualTo("рассчитывается по формуле:");
+    }
+  }
+
   /** Имена элементов формы вместе с вложенными. */
   private static List<String> names(List<FormItemDto> items) {
     List<String> names = new ArrayList<>();

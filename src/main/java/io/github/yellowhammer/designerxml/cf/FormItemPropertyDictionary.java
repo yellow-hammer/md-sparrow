@@ -51,7 +51,8 @@ public final class FormItemPropertyDictionary {
   /** Узлы, которые платформа держит рядом с {@code ChildItems}, а не внутри него. */
   private static final List<String> ATTACHED_ITEMS = List.of(
     "AutoCommandBar", "ContextMenu", "ExtendedTooltip",
-    "SearchStringAddition", "SearchControlAddition", "ViewStatusAddition");
+    "SearchStringAddition", "SearchControlAddition", "ViewStatusAddition",
+    "RowActionsPanel", "SelectedItemsActionsPanel");
 
   /**
    * Умолчания, которые платформа применяет не так, как объявляет схема: {@code вид.свойство -> значение}.
@@ -88,12 +89,14 @@ public final class FormItemPropertyDictionary {
   public static final class FormItemPropertyDto {
     /** Имя узла в XML: {@code Visible}, {@code DataPath}. */
     public String name;
-    /** Вид значения: {@code boolean}, {@code number}, {@code string}, {@code enum}, {@code localString}, {@code complex}. */
+    /** Вид значения: скалярный, локализованный, цвет, шрифт, картинка или другое составное значение. */
     public String kind;
     /** Значение по умолчанию, если платформа его объявляет. */
     public String defaultValue;
     /** Допустимые значения перечисления. */
     public List<String> values;
+    /** Доступные поля составного значения, если набор полей зависит от версии. */
+    public List<String> fields;
     /** Свойство записано атрибутом стартового тега, а не отдельным узлом ({@code name}, {@code id}). */
     public Boolean attribute;
   }
@@ -127,7 +130,7 @@ public final class FormItemPropertyDictionary {
     structure.addAll(STRUCTURE_NODES);
     Map<String, List<FormItemPropertyDto>> out = new TreeMap<>();
     for (Map.Entry<String, Class<?>> kind : kinds.entrySet()) {
-      List<FormItemPropertyDto> properties = properties(kind.getValue(), structure);
+      List<FormItemPropertyDto> properties = properties(kind.getValue(), structure, version);
       for (FormItemPropertyDto property : properties) {
         String platform = PLATFORM_DEFAULTS.get(kind.getKey() + "." + property.name);
         if (platform != null) {
@@ -138,8 +141,13 @@ public final class FormItemPropertyDictionary {
     }
     List<String> formStructure = new ArrayList<>(structure);
     formStructure.addAll(FORM_STRUCTURE_NODES);
-    out.put(FORM_KIND, properties(logformClass(version, FORM_KIND), formStructure));
+    out.put(FORM_KIND, properties(logformClass(version, FORM_KIND), formStructure, version));
     return out;
+  }
+
+  /** Имена видов, объявленные схемой версии. */
+  public static java.util.Set<String> itemKinds(SchemaVersion version) {
+    return java.util.Set.copyOf(itemClasses(version).keySet());
   }
 
   /**
@@ -195,7 +203,7 @@ public final class FormItemPropertyDictionary {
   }
 
   /** Свойства класса вместе с унаследованными: у элементов формы общая часть вынесена в базовые классы. */
-  private static List<FormItemPropertyDto> properties(Class<?> itemClass, List<String> structure) {
+  private static List<FormItemPropertyDto> properties(Class<?> itemClass, List<String> structure, SchemaVersion version) {
     List<FormItemPropertyDto> out = new ArrayList<>();
     List<Class<?>> chain = new ArrayList<>();
     for (Class<?> c = itemClass; c != null && !c.equals(Object.class); c = c.getSuperclass()) {
@@ -203,7 +211,7 @@ public final class FormItemPropertyDictionary {
     }
     for (Class<?> c : chain) {
       for (Field field : c.getDeclaredFields()) {
-        FormItemPropertyDto property = property(field, structure);
+        FormItemPropertyDto property = property(field, structure, version);
         if (property != null && out.stream().noneMatch(p -> p.name.equals(property.name))) {
           out.add(property);
         }
@@ -212,7 +220,7 @@ public final class FormItemPropertyDictionary {
     return out;
   }
 
-  private static FormItemPropertyDto property(Field field, List<String> structure) {
+  private static FormItemPropertyDto property(Field field, List<String> structure, SchemaVersion version) {
     XmlElement element = field.getAnnotation(XmlElement.class);
     XmlAttribute attribute = field.getAnnotation(XmlAttribute.class);
     if (element == null && attribute == null) {
@@ -231,7 +239,16 @@ public final class FormItemPropertyDictionary {
       dto.attribute = Boolean.TRUE;
     }
     Class<?> type = field.getType();
-    dto.kind = kind(type);
+    String appearance = FormAppearance.kind(dto.name, type);
+    dto.kind = appearance == null ? kind(type) : appearance;
+    if ("font".equals(appearance)) {
+      dto.values = FormStructuredProperty.FONT_VARIANTS;
+      dto.fields = FormAppearance.fields(version);
+    } else if ("color".equals(appearance)) {
+      dto.values = FormAppearance.colorVariants(version);
+    } else if ("picture".equals(appearance)) {
+      dto.values = FormStructuredProperty.PICTURE_VARIANTS;
+    }
     if (type.isEnum()) {
       dto.values = new ArrayList<>();
       for (Object constant : type.getEnumConstants()) {

@@ -35,6 +35,9 @@ public final class FormItemDto {
   /** Имя элемента в XML: {@code UsualGroup}, {@code InputField}, {@code Table} и т.д. */
   public String type;
 
+  /** Узел в собственном слоте родителя (контекстное меню, автопанель, подсказка и дополнения). */
+  public boolean attached;
+
   public String name;
 
   /** Идентификатор элемента внутри формы. */
@@ -45,6 +48,9 @@ public final class FormItemDto {
 
   /** Путь к данным формы. */
   public String dataPath;
+
+  /** Имя таблицы-источника дополнения. */
+  public String additionSource;
 
   /** Направление группы: {@code Vertical}, {@code Horizontal}. */
   public String group;
@@ -76,6 +82,9 @@ public final class FormItemDto {
 
   /** Свойства, записанные в файле: имя узла XML -> значение. Незаписанные платформа берёт по умолчанию. */
   public java.util.Map<String, String> properties = new java.util.LinkedHashMap<>();
+
+  /** Записанные значения цветов, шрифтов и картинок. */
+  public java.util.Map<String, FormStructuredProperty> structuredProperties = new java.util.LinkedHashMap<>();
 
   /** Обработчики событий элемента. */
   public List<FormEventDto> events = new ArrayList<>();

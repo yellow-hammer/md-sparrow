@@ -257,6 +257,19 @@ class EdtPropertiesMatchDesignerTest {
   }
 
   @Test
+  void типыРеквизитовФормыСпискаПриходятВОбщемФормате() throws Exception {
+    MdObjectStructureDto edt = EdtObjectStructure.read(edtSource.resolve("Catalogs/Валюты/Валюты.mdo"), model);
+    MdObjectStructureDto designer = MdObjectStructureRead.read(designerCf.resolve("Catalogs/Валюты.xml"),
+      SchemaVersion.V2_20);
+    for (String name : List.of("ПараметрыПрописи", "ОсновнаяВалюта", "ЗагружаетсяИзИнтернета")) {
+      var edtType = edt.attributes.stream().filter(node -> name.equals(node.name)).findFirst().orElseThrow().type;
+      var designerType = designer.attributes.stream().filter(node -> name.equals(node.name))
+        .findFirst().orElseThrow().type;
+      assertThat(edtType.types).as(name).containsExactlyElementsOf(designerType.types);
+    }
+  }
+
+  @Test
   void строениеОбъектовСовпадает() throws Exception {
     List<String> mismatches = new ArrayList<>();
     int checked = 0;

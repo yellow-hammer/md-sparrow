@@ -51,7 +51,9 @@ import io.github.yellowhammer.designerxml.cf.CfObjectPathResolver;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.FormAttributeDto;
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
+import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
+import io.github.yellowhammer.designerxml.cf.FormItemKind;
 import io.github.yellowhammer.designerxml.cf.FormItemStructureEdit;
 import io.github.yellowhammer.designerxml.cf.FormScaffold;
 import io.github.yellowhammer.designerxml.cf.MdObjectStructureDto;
@@ -102,13 +104,17 @@ public final class EdtFormItemStructureEdit {
       throws IOException {
     FormScaffold.FormItemDef item = FormScaffold.FormItemDef.parse(
         new Gson().fromJson(required(definition, "payloadJson"), Map.class));
-    EdtFormPlatform platform = EdtFormPlatform.ofForm(formFile);
+    SchemaVersion version = schemaVersion(formFile);
+    ItemDefaults defaults = new ItemDefaults(EdtFormPlatform.ofForm(formFile),
+        version.compareTo(SchemaVersion.V2_14) >= 0);
+    Set<String> kinds = itemKinds(version, model).stream().map(FormItemKind.Option::type)
+      .collect(java.util.stream.Collectors.toUnmodifiableSet());
     String[] created = new String[1];
     edit(formFile, model, form -> {
-      refuseDynamicListTables(item, form.attributes);
       EdtFormTree.Node parent = parent(form, parentId);
-      FormItemStructureEdit.checkPlacement(
-          parent.isForm() ? null : form.type(parent), parent.name, FormItemStructureEdit.kindType(item.kind()));
+      String parentType = parent.isForm() ? null : form.type(parent);
+      FormItemStructureEdit.checkTreePlacement(parentType, item, kinds);
+      FormItemStructureEdit.checkAdditionSources(List.of(item), name -> hasTable(form, name));
       Set<String> names = new HashSet<>();
       FormItemStructureEdit.collectNames(item, names);
       for (String name : names) {
@@ -116,11 +122,13 @@ public final class EdtFormItemStructureEdit {
           throw new IllegalArgumentException("В форме уже есть элемент " + name + ".");
         }
       }
-      int[] ids = {form.tree.maxId()};
+      EdtFormTree base = EdtAdoptedForms.itemTree(formFile);
+      int[] ids = {base == null ? form.tree.maxId() : Math.max(form.tree.maxId(), base.maxId())};
       created[0] = String.valueOf(ids[0] + 1);
       Insertion at = insertion(form, parent, beforeId);
+      item.resolveDynamicLists(form.attributes);
       StringBuilder block = new StringBuilder();
-      appendItem(block, item, platform, ids, at.indent, form.eol);
+      appendItem(block, item, defaults, ids, at.indent, form.eol, parentType);
       List<Edit> edits = new ArrayList<>();
       edits.add(new Edit(at.at, at.at, block.toString()));
       Edit namespace = rootNamespaces(form.xml, block.indexOf("\"core:") >= 0);
@@ -139,6 +147,7 @@ public final class EdtFormItemStructureEdit {
   public static void delete(Path formFile, EdtModel model, String itemId) throws IOException {
     edit(formFile, model, form -> {
       EdtFormTree.Node node = ownItem(form.tree, itemId);
+      EdtAdoptedForms.ensureRemovable(EdtAdoptedForms.itemTree(formFile), node);
       Set<String> names = new HashSet<>();
       node.subtree().forEach(n -> names.add(n.name));
       for (Reference reference : form.references()) {
@@ -226,6 +235,12 @@ public final class EdtFormItemStructureEdit {
     edit(formFile, model, form -> {
       EdtFormTree.Node node = ownItem(form.tree, itemId);
       EClass eClass = form.formPackage.getEClassifier(node.xsiType) instanceof EClass found ? found : null;
+      if (FormItemKind.additionType(form.type(node)) != null && eClass != null) {
+        if (!hasTable(form, path)) {
+          throw new IllegalArgumentException("В форме нет таблицы " + path + ".");
+        }
+        return List.of(setAdditionSource(form, node, eClass, path));
+      }
       if (eClass == null || eClass.getEStructuralFeature("dataPath") == null) {
         throw new IllegalArgumentException("Элемент " + node.name + " не привязывается к данным.");
       }
@@ -242,7 +257,24 @@ public final class EdtFormItemStructureEdit {
       }
       int at = EdtFormItemPropertyEdit.insertionPoint(form.xml, region, eClass, "dataPath");
       return List.of(new Edit(at, at, indent + element + form.eol));
-    }, updated -> requireDataPath(updated, itemId, path));
+    }, updated -> requireBinding(updated, itemId, path));
+  }
+
+  private static boolean hasTable(Form form, String name) {
+    return form.tree.all.stream().anyMatch(node -> "Table".equals(form.type(node)) && name.equals(node.name));
+  }
+
+  private static Edit setAdditionSource(Form form, EdtFormTree.Node item, EClass eClass, String table)
+      throws XMLStreamException {
+    Region itemRegion = new Region(item.start, item.end);
+    String element = "<source>" + escape(table) + "</source>";
+    for (EdtObjectRegions.Child child : EdtObjectRegions.children(form.xml, itemRegion)) {
+      if ("source".equals(child.name())) {
+        return new Edit(child.region().start(), child.region().end(), element);
+      }
+    }
+    int at = EdtFormItemPropertyEdit.insertionPoint(form.xml, itemRegion, eClass, "source");
+    return new Edit(at, at, indent(form.xml, item.start) + INDENT + element + form.eol);
   }
 
   // ---------- общее ----------
@@ -337,6 +369,7 @@ public final class EdtFormItemStructureEdit {
     if (owner != null) {
       EdtSupportRules.ensureEditable(owner);
     }
+    EdtAdoptedForms.ensureEditable(formFile);
     EdtOrdinaryForms.refuse(formFile);
     try {
       ConfigurationLanguage.with(formFile, () -> {
@@ -393,12 +426,27 @@ public final class EdtFormItemStructureEdit {
     return form.resolve(form.getFileName() + ".mdo");
   }
 
+  /** Виды элементов, доступные в версии платформы проекта EDT. */
+  public static List<FormItemKind.Option> itemKinds(Path formFile, EdtModel model) throws IOException {
+    return itemKinds(schemaVersion(formFile), model);
+  }
+
+  static SchemaVersion schemaVersion(Path formFile) throws IOException {
+    Path owner = ownerMdo(formFile);
+    return owner == null ? SchemaVersion.V2_22
+        : EdtProjectManifest.formatOfObject(owner).orElse(SchemaVersion.V2_22);
+  }
+
+  private static List<FormItemKind.Option> itemKinds(SchemaVersion version, EdtModel model) throws IOException {
+    return FormItemKind.available(version, EdtFormItemProperties.all(model).keySet());
+  }
+
   private static EdtFormTree.Node parent(Form form, String parentId) {
     if (parentId == null || parentId.isBlank()) {
       return form.tree.form;
     }
     EdtFormTree.Node parent = form.tree.item(parentId.trim());
-    if (parent == null || parent.attached()) {
+    if (parent == null) {
       throw new IllegalArgumentException("В форме нет элемента с номером " + parentId + ".");
     }
     String type = form.type(parent);
@@ -417,22 +465,6 @@ public final class EdtFormItemStructureEdit {
       throw new IllegalArgumentException("Служебный узел " + node.name + " правится вместе со своим элементом.");
     }
     return node;
-  }
-
-  /**
-   * Таблицу динамического списка EDT пишет с описанием вида и своими значениями по умолчанию, а
-   * описание элемента их не задаёт: такую таблицу пока не добавляем.
-   */
-  private static void refuseDynamicListTables(FormScaffold.FormItemDef item, List<FormAttributeDto> attributes) {
-    if ("table".equals(item.kind()) && item.dataPath() != null) {
-      String attribute = item.dataPath().split("\\.")[0];
-      boolean dynamicList = attributes.stream().anyMatch(a -> attribute.equals(a.name) && a.type != null
-          && a.type.types != null && a.type.types.contains("cfg:DynamicList"));
-      if (dynamicList) {
-        throw new IllegalArgumentException("Таблица динамического списка в форму 1С:EDT пока не добавляется.");
-      }
-    }
-    item.items().forEach(child -> refuseDynamicListTables(child, attributes));
   }
 
   /** Служебные узлы элемента, названные от его имени: у них меняется только начало имени. */
@@ -629,8 +661,12 @@ public final class EdtFormItemStructureEdit {
    * Элемент в записи EDT. Номера раздаются в том же порядке, что и у формы конфигуратора:
    * элемент, контекстное меню, подсказка, вложенные. Умолчания - платформы проекта.
    */
-  private static void appendItem(StringBuilder out, FormScaffold.FormItemDef item, EdtFormPlatform platform,
-      int[] ids, String pad, String eol) {
+  private record ItemDefaults(EdtFormPlatform platform, boolean currentRowUrl) {
+  }
+
+  private static void appendItem(StringBuilder out, FormScaffold.FormItemDef item, ItemDefaults defaults,
+      int[] ids, String pad, String eol, String parentType) {
+    EdtFormPlatform platform = defaults.platform();
     String in = pad + INDENT;
     switch (item.kind()) {
       case "input", "check" -> {
@@ -686,7 +722,7 @@ public final class EdtFormItemStructureEdit {
         int tooltip = ++ids[0];
         open(out, "FormGroup", item.name(), id, pad, eol);
         for (FormScaffold.FormItemDef child : item.items()) {
-          appendItem(out, child, platform, ids, in, eol);
+          appendItem(out, child, defaults, ids, in, eol, item.type());
         }
         common(out, in, eol);
         // Заголовок страниц конфигуратор по описанию не пишет
@@ -751,7 +787,7 @@ public final class EdtFormItemStructureEdit {
         }
         line(out, in, "<titleLocation>None</titleLocation>", eol);
         for (FormScaffold.FormItemDef child : item.items()) {
-          appendItem(out, child, platform, ids, in, eol);
+          appendItem(out, child, defaults, ids, in, eol, item.type());
         }
         line(out, in, "<autoCommandBar>", eol);
         line(out, in + INDENT, "<name>" + escape(item.name()) + "КоманднаяПанель</name>", eol);
@@ -771,14 +807,108 @@ public final class EdtFormItemStructureEdit {
             line(out, in, property, eol);
           }
         }
-        if (item.dataPath() != null) {
+        if (item.dynamicListTable()) {
+          appendDynamicListDefaults(out, in, eol, defaults.currentRowUrl());
+        } else if (item.dataPath() != null) {
           // Пустой отбор строк таблицы коллекции, как RowFilter у формы конфигуратора
           line(out, in, "<rowFilter xsi:type=\"core:UndefinedValue\"/>", eol);
         }
       }
-      default -> throw new IllegalArgumentException("Неизвестный элемент формы: " + item.kind());
+      default -> appendAdditionalItem(out, item, defaults, ids, pad, eol, parentType);
     }
     out.append(pad).append("</items>").append(eol);
+  }
+
+  private static void appendDynamicListDefaults(StringBuilder out, String pad, String eol, boolean currentRowUrl) {
+    String in = pad + INDENT;
+    line(out, pad, "<extInfo xsi:type=\"form:DynamicListTableExtInfo\">", eol);
+    line(out, in, "<autoRefreshPeriod>60</autoRefreshPeriod>", eol);
+    line(out, in, "<period>", eol);
+    line(out, in + INDENT, "<startDate>0001-01-01T00:00:00</startDate>", eol);
+    line(out, in + INDENT, "<endDate>0001-01-01T00:00:00</endDate>", eol);
+    line(out, in, "</period>", eol);
+    line(out, in, "<topLevelParent xsi:type=\"core:UndefinedValue\"/>", eol);
+    line(out, in, "<showRoot>true</showRoot>", eol);
+    if (currentRowUrl) {
+      line(out, in, "<allowGettingCurrentRowURL>true</allowGettingCurrentRowURL>", eol);
+    }
+    line(out, pad, "</extInfo>", eol);
+  }
+
+  private static void appendAdditionalItem(StringBuilder out, FormScaffold.FormItemDef item, ItemDefaults defaults,
+      int[] ids, String pad, String eol, String parentType) {
+    FormItemKind kind = FormItemKind.require(item.type());
+    String in = pad + INDENT;
+    int id = ++ids[0];
+    int menu = kind.family() == FormItemKind.Family.FIELD || kind.family() == FormItemKind.Family.DECORATION
+        || kind.family() == FormItemKind.Family.ADDITION
+        ? ++ids[0] : 0;
+    int tooltip = ++ids[0];
+    if (kind.family() == FormItemKind.Family.ADDITION) {
+      line(out, pad, "<items xsi:type=\"form:Addition\">", eol);
+      if (item.title() != null) {
+        title(out, item.title(), in, eol);
+      }
+      common(out, in, eol);
+      line(out, in, "<name>" + escape(item.name()) + "</name>", eol);
+      line(out, in, "<id>" + id + "</id>", eol);
+      tooltip(out, item.name(), tooltip, in, eol);
+      contextMenu(out, item.name(), menu, in, eol);
+      String type = "SearchStringAddition".equals(kind.type()) ? null : kind.type();
+      additionProperties(out, item.additionSource(), type, kind.edtInfo(), in, eol);
+      return;
+    }
+    String xsiType = switch (kind.family()) {
+      case FIELD -> "FormField";
+      case DECORATION -> "Decoration";
+      case GROUP -> "FormGroup";
+      case BUTTON -> "Button";
+      case TABLE -> "Table";
+      case ADDITION -> "Addition";
+    };
+    open(out, xsiType, item.name(), id, pad, eol);
+    if (kind.family() == FormItemKind.Family.GROUP) {
+      for (FormScaffold.FormItemDef child : item.items()) {
+        appendItem(out, child, defaults, ids, in, eol, item.type());
+      }
+    }
+    if (item.title() != null && kind.family() != FormItemKind.Family.GROUP) {
+      title(out, item.title(), in, eol);
+    }
+    common(out, in, eol);
+    if (item.title() != null && kind.family() == FormItemKind.Family.GROUP) {
+      title(out, item.title(), in, eol);
+    }
+    if (item.dataPath() != null && kind.family() == FormItemKind.Family.FIELD) {
+      dataPath(out, item.dataPath(), in, eol);
+    }
+    tooltip(out, item.name(), tooltip, in, eol);
+    if (menu != 0) {
+      contextMenu(out, item.name(), menu, in, eol);
+    }
+    if (kind.family() == FormItemKind.Family.BUTTON) {
+      if (!FormItemKind.commandContainer(parentType)) {
+        line(out, in, "<type>UsualButton</type>", eol);
+      }
+      if (item.commandName() != null && !item.commandName().isBlank()) {
+        line(out, in, "<commandName>" + escape(item.commandName()) + "</commandName>", eol);
+      }
+      line(out, in, "<autoMaxWidth>true</autoMaxWidth>", eol);
+      line(out, in, "<autoMaxHeight>true</autoMaxHeight>", eol);
+      line(out, in, "<placementArea>UserCmds</placementArea>", eol);
+      line(out, in, "<representationInContextMenu>Auto</representationInContextMenu>", eol);
+      return;
+    }
+    line(out, in, "<type>" + kind.edtType() + "</type>", eol);
+    if (kind.family() == FormItemKind.Family.FIELD) {
+      line(out, in, "<editMode>Enter</editMode>", eol);
+      line(out, in, "<showInHeader>true</showInHeader>", eol);
+      line(out, in, "<headerHorizontalAlign>Left</headerHorizontalAlign>", eol);
+      line(out, in, "<showInFooter>true</showInFooter>", eol);
+    }
+    if (kind.edtInfo() != null) {
+      line(out, in, "<extInfo xsi:type=\"form:" + kind.edtInfo() + "\"/>", eol);
+    }
   }
 
   private static final String ROW_SELECTION_MODE = "<rowSelectionMode>Auto</rowSelectionMode>";
@@ -827,15 +957,20 @@ public final class EdtFormItemStructureEdit {
     line(out, in, "<id>" + ids[0] + "</id>", eol);
     tooltip(out, name, ids[2], in, eol);
     contextMenu(out, name, ids[1], in, eol);
-    if (type != null) {
-      line(out, in, "<type>" + type + "</type>", eol);
-    }
-    line(out, in, "<source>" + escape(table) + "</source>", eol);
     String extInfo = Character.toUpperCase(tag.charAt(0)) + tag.substring(1) + "ExtInfo";
-    line(out, in, "<extInfo xsi:type=\"form:" + extInfo + "\">", eol);
-    line(out, in + INDENT, "<autoMaxWidth>true</autoMaxWidth>", eol);
-    line(out, in, "</extInfo>", eol);
+    additionProperties(out, table, type, extInfo, in, eol);
     line(out, pad, "</" + tag + ">", eol);
+  }
+
+  private static void additionProperties(StringBuilder out, String table, String type, String extInfo, String pad,
+      String eol) {
+    if (type != null) {
+      line(out, pad, "<type>" + type + "</type>", eol);
+    }
+    line(out, pad, "<source>" + escape(table) + "</source>", eol);
+    line(out, pad, "<extInfo xsi:type=\"form:" + extInfo + "\">", eol);
+    line(out, pad + INDENT, "<autoMaxWidth>true</autoMaxWidth>", eol);
+    line(out, pad, "</extInfo>", eol);
   }
 
   private static void dataPath(StringBuilder out, String path, String pad, String eol) {
@@ -930,9 +1065,9 @@ public final class EdtFormItemStructureEdit {
     }
   }
 
-  private static void requireDataPath(FormContentDto content, String id, String path) {
+  private static void requireBinding(FormContentDto content, String id, String path) {
     FormItemDto item = find(content.items, id);
-    if (item == null || !path.equals(item.dataPath)) {
+    if (item == null || !path.equals(FormItemKind.additionType(item.type) == null ? item.dataPath : item.additionSource)) {
       throw new IllegalStateException("После привязки у элемента " + id + " другой путь к данным.");
     }
   }

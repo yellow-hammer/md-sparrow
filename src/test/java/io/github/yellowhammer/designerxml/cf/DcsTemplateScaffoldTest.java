@@ -105,6 +105,21 @@ class DcsTemplateScaffoldTest {
   }
 
   @Test
+  void читаетВерсиюИзКорняФормы() throws Exception {
+    Path form = workspace.resolve("Form.xml");
+    Files.writeString(form, """
+      <?xml version="1.0"?>
+      <!-- <Form version="2.10"/> -->
+      <?export name="platform"?>
+      <f:Form xmlns:f="http://v8.1c.ru/8.3/xcf/logform" version='2.22'/>
+      """);
+    var request = Map.of("op", "cf-metadata-file-info", "objectXml", form.toString());
+    assertThat(readJson(request)).containsEntry("schemaVersion", "V2_22");
+    Files.writeString(form, "<Form><Child version='2.10'/></Form>");
+    assertThat(readJson(request)).containsEntry("schemaVersion", "");
+  }
+
+  @Test
   void cliОтличаетСхемуПоКорнюИЧитаетФорматОписания() throws Exception {
     Path scheme = dcsPath(SchemaVersion.V2_21, COMMON_CONTENT);
     assertThat(readJson(Map.of("op", "cf-template-content-kind", "objectXml", scheme.toString()), String.class))

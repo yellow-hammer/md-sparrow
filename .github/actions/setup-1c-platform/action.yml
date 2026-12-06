@@ -47,9 +47,10 @@ runs:
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
           fontconfig libgsf-1-114 libglib2.0-0 libodbc1 libwebkit2gtk-4.0-37 \
           xvfb unzip curl locales
-        LE_BASE=http://archive.ubuntu.com/ubuntu/pool/universe/e/enchant/
-        LE_FILE=$(curl -s "$LE_BASE" | grep -oE 'libenchant1c2a_[^"]*_amd64\.deb' | head -1)
-        curl -sL "$LE_BASE$LE_FILE" -o /tmp/libenchant.deb
+        # Старые сборки 1С используют libenchant.so.1. Берём пакет Ubuntu по постоянному URL.
+        LE_PACKAGE=https://mirrors.edge.kernel.org/ubuntu/pool/universe/e/enchant/libenchant1c2a_1.6.0-11.3build1_amd64.deb
+        curl --fail --silent --show-error --location --retry 3 "$LE_PACKAGE" -o /tmp/libenchant.deb
+        echo '61fcfff6f79c871350b1c2f674bdf6f1cc19e9e808687f7abb005cdfc19264a6  /tmp/libenchant.deb' | sha256sum --check
         sudo apt-get install -y /tmp/libenchant.deb
         # Русская локаль: от языка процесса зависят имена по умолчанию (роль расширения и т.п.)
         sudo localedef -i ru_RU -c -f UTF-8 -A /usr/share/locale/locale.alias ru_RU.UTF-8 || true
