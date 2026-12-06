@@ -25,6 +25,7 @@ import static io.github.yellowhammer.edt.EdtXmlText.escape;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,10 +48,14 @@ import com.google.gson.JsonParseException;
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.FormAttributeDto;
+import io.github.yellowhammer.designerxml.cf.FormCompositionEdit;
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
+import io.github.yellowhammer.designerxml.cf.FormDynamicListDto;
+import io.github.yellowhammer.designerxml.cf.FormCommandInterface;
 import io.github.yellowhammer.designerxml.cf.FormEventDto;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
 import io.github.yellowhammer.designerxml.cf.MdTypeDescriptionDto;
+import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 
 /**
@@ -133,7 +138,9 @@ public final class EdtFormCompositionEdit {
     MdTypeDescriptionDto type;
     String title;
     Boolean savedData;
+    Boolean main;
     List<AttributeDef> columns;
+    FormDynamicListDto dynamicList;
   }
 
   /** Описание команды. */
@@ -169,17 +176,26 @@ public final class EdtFormCompositionEdit {
   public static String addAttribute(Path formFile, EdtModel model, String definitionJson) throws IOException {
     AttributeDef def = parse(definitionJson, AttributeDef.class);
     String path = required(def.name, "name").trim();
-    checkType(def.type, path);
+    checkAttributeType(def.type, path);
+    if (def.dynamicList != null && !FormDynamicListDto.in(def.type)) {
+      throw new IllegalArgumentException("Настройка источника есть только у динамического списка.");
+    }
+    if (FormDynamicListDto.in(def.type)) {
+      def.dynamicList = FormDynamicListDto.defaults().update(def.dynamicList);
+    }
     String[] created = new String[1];
-    edit(formFile, model, form -> {
+    editAttribute(formFile, model, form -> {
       int dot = path.indexOf('.');
       if (dot < 0) {
         CatalogNameConstraints.check(path);
         if (entry(form.attributes, path) != null) {
           throw new IllegalArgumentException("У формы уже есть реквизит " + path + ".");
         }
-        created[0] = String.valueOf(maxId(form.attributes) + 1);
+        created[0] = nextEntryId(formFile, "attributes", form.attributes);
         def.name = path;
+        if (def.dynamicList != null) {
+          form.dynamicListFiles = new EdtFormDynamicListFiles.Change(null, path);
+        }
         String block = attributeXml(form, def, created[0], INDENT);
         return List.of(insertRoot(form, form.attributes, "attributes", block));
       }
@@ -204,21 +220,28 @@ public final class EdtFormCompositionEdit {
             classOf(form, "FormAttribute"), "columns");
       }
       return List.of(new Edit(at, at, indent + block + form.eol));
-    }, updated -> requireAttribute(updated, path, true));
+    }, updated -> {
+      requireAttribute(updated, path, true);
+      requireDynamicList(updated, path, def.dynamicList);
+    });
     return created[0];
   }
 
   /** Удаляет реквизит или колонку; реквизит, на путь которого ссылается форма, не удаляется. */
   public static void deleteAttribute(Path formFile, EdtModel model, String name) throws IOException {
     String path = required(name, "name").trim();
-    edit(formFile, model, form -> {
+    editAttribute(formFile, model, form -> {
       Entry entry = entryByPath(form, path);
+      ensureOwnEntry(formFile, "attributes", entry);
       for (Reference reference : form.pathReferences()) {
         boolean inside = reference.inForm && reference.start >= entry.start && reference.start < entry.end;
         if (!inside && covers(path, reference.value)) {
           throw new IllegalArgumentException("На реквизит " + path + " ссылается форма (" + reference.kind + ": "
               + reference.value + "): сначала уберите ссылку.");
         }
+      }
+      if (form.dynamicList(path) != null) {
+        form.dynamicListFiles = new EdtFormDynamicListFiles.Change(path, null);
       }
       return List.of(removal(form.xml, entry.start, entry.end));
     }, updated -> requireAttribute(updated, path, false));
@@ -231,11 +254,12 @@ public final class EdtFormCompositionEdit {
     String name = required(newName, "newName").trim();
     CatalogNameConstraints.check(name);
     String[] renamed = new String[1];
-    edit(formFile, model, form -> {
+    editAttribute(formFile, model, form -> {
       Entry entry = entryByPath(form, path);
       if (entry.name.equals(name)) {
         return List.of();
       }
+      ensureOwnEntry(formFile, "attributes", entry);
       List<Entry> siblings = entry.owner == null ? form.attributes : entry.owner.columns;
       if (entry(siblings, name) != null) {
         throw new IllegalArgumentException("Имя " + name + " уже занято.");
@@ -250,6 +274,9 @@ public final class EdtFormCompositionEdit {
               reference.inForm));
         }
       }
+      if (form.dynamicList(path) != null) {
+        form.dynamicListFiles = new EdtFormDynamicListFiles.Change(path, newPath);
+      }
       return out;
     }, updated -> {
       requireAttribute(updated, renamed[0], true);
@@ -263,9 +290,10 @@ public final class EdtFormCompositionEdit {
     String path = required(name, "name").trim();
     AttributeDef def = parse(definitionJson, AttributeDef.class);
     if (def.type != null) {
-      checkType(def.type, path);
+      checkAttributeType(def.type, path);
     }
-    edit(formFile, model, form -> {
+    FormDynamicListDto[] dynamicList = new FormDynamicListDto[1];
+    editAttribute(formFile, model, form -> {
       Entry entry = entryByPath(form, path);
       String indent = indent(form.xml, entry.start) + INDENT;
       List<Edit> out = new ArrayList<>();
@@ -279,11 +307,42 @@ public final class EdtFormCompositionEdit {
         }
         out.add(feature(form, entry, eClass, "valueType", typeXml(form, def.type, indent), indent));
       }
-      if (out.isEmpty()) {
-        throw new IllegalArgumentException("В описании нет ни заголовка, ни типа.");
+      if (def.main != null || def.savedData != null) {
+        if (entry.owner != null) {
+          throw new IllegalArgumentException("У колонки нет этих свойств реквизита.");
+        }
+        attributeFlag(form, entry, eClass, "savedData", def.savedData, indent, out);
+        attributeFlag(form, entry, eClass, "main", def.main, indent, out);
+        if (Boolean.TRUE.equals(def.main)) {
+          for (Entry other : form.attributes) {
+            if (other != entry) {
+              attributeFlag(form, other, eClass, "main", false, indent, out);
+            }
+          }
+        }
+      } else if (out.isEmpty() && def.dynamicList == null) {
+        throw new IllegalArgumentException("В описании нет изменяемых свойств реквизита.");
+      }
+      if (def.type != null || def.dynamicList != null) {
+        FormDynamicListDto existing = form.dynamicList(path);
+        if (def.type != null && (existing != null) != FormDynamicListDto.in(def.type)
+            && form.pathReferences().stream().anyMatch(reference ->
+                (!reference.inForm || reference.start < entry.start || reference.start >= entry.end)
+                    && covers(path, reference.value))) {
+          throw new IllegalArgumentException("Сначала отвяжите элементы формы от реквизита " + path + ".");
+        }
+        dynamicList[0] = editDynamicList(form, entry, existing, def, eClass, indent, out);
+        if (existing == null && dynamicList[0] != null) {
+          form.dynamicListFiles = new EdtFormDynamicListFiles.Change(null, path);
+        } else if (existing != null && dynamicList[0] == null) {
+          form.dynamicListFiles = new EdtFormDynamicListFiles.Change(path, null);
+        }
       }
       return out;
-    }, updated -> requireAttribute(updated, path, true));
+    }, updated -> {
+      requireAttribute(updated, path, true);
+      requireDynamicList(updated, path, dynamicList[0]);
+    });
   }
 
   // ---------- команды ----------
@@ -301,7 +360,7 @@ public final class EdtFormCompositionEdit {
       if (entry(form.commands, name) != null) {
         throw new IllegalArgumentException("У формы уже есть команда " + name + ".");
       }
-      created[0] = String.valueOf(maxId(form.commands) + 1);
+      created[0] = nextEntryId(formFile, "formCommands", form.commands);
       String in = INDENT + INDENT;
       String eol = form.eol;
       StringBuilder block = new StringBuilder("<formCommands>").append(eol);
@@ -332,6 +391,7 @@ public final class EdtFormCompositionEdit {
     String command = required(name, "name").trim();
     edit(formFile, model, form -> {
       Entry entry = requireEntry(form.commands, command, "команды");
+      ensureOwnEntry(formFile, "formCommands", entry);
       for (Reference reference : form.commandReferences()) {
         if (reference.value.equals(command)) {
           throw new IllegalArgumentException("Команду " + command + " вызывает форма (" + reference.kind
@@ -352,6 +412,7 @@ public final class EdtFormCompositionEdit {
       if (old.equals(name)) {
         return List.of();
       }
+      ensureOwnEntry(formFile, "formCommands", entry);
       if (entry(form.commands, name) != null) {
         throw new IllegalArgumentException("У формы уже есть команда " + name + ".");
       }
@@ -373,8 +434,9 @@ public final class EdtFormCompositionEdit {
   public static void setCommand(Path formFile, EdtModel model, String name, String definitionJson) throws IOException {
     String command = required(name, "name").trim();
     CommandDef def = parse(definitionJson, CommandDef.class);
-    if (def.action != null) {
-      checkHandler(def.action.trim());
+    String procedure = def.action == null ? null : def.action.trim();
+    if (procedure != null && !procedure.isEmpty()) {
+      checkHandler(procedure);
     }
     edit(formFile, model, form -> {
       Entry entry = requireEntry(form.commands, command, "команды");
@@ -387,10 +449,17 @@ public final class EdtFormCompositionEdit {
       if (def.toolTip != null) {
         out.add(feature(form, entry, eClass, "toolTip", titleXml(form, "toolTip", def.toolTip, indent), indent));
       }
-      if (def.action != null) {
-        out.add(feature(form, entry, eClass, "action", actionXml(form, def.action.trim(), indent), indent));
-      }
-      if (out.isEmpty()) {
+      if (procedure != null) {
+        Region current = child(form.xml, entry, "action");
+        if (current != null && "FormExtensionCommandHandlerContainer".equals(xsiType(form.xml, current))) {
+          throw new IllegalArgumentException("У команды есть обработчики расширения.");
+        }
+        if (!procedure.isEmpty()) {
+          out.add(feature(form, entry, eClass, "action", actionXml(form, procedure, indent), indent));
+        } else if (current != null) {
+          out.add(removal(form.xml, current.start(), current.end()));
+        }
+      } else if (out.isEmpty()) {
         throw new IllegalArgumentException("В описании нет ни заголовка, ни подсказки, ни действия команды.");
       }
       return out;
@@ -424,6 +493,7 @@ public final class EdtFormCompositionEdit {
     String parameter = required(name, "name").trim();
     edit(formFile, model, form -> {
       Entry entry = requireEntry(form.parameters, parameter, "параметра");
+      ensureOwnEntry(formFile, "parameters", entry);
       return List.of(removal(form.xml, entry.start, entry.end));
     }, updated -> requireParameter(updated, parameter, false));
   }
@@ -439,6 +509,7 @@ public final class EdtFormCompositionEdit {
       if (old.equals(name)) {
         return List.of();
       }
+      ensureOwnEntry(formFile, "parameters", entry);
       if (entry(form.parameters, name) != null) {
         throw new IllegalArgumentException("У формы уже есть параметр " + name + ".");
       }
@@ -484,7 +555,7 @@ public final class EdtFormCompositionEdit {
   /**
    * Назначает обработчик события формы или элемента либо снимает его.
    *
-   * @param callType вид вызова у формы расширения; в EDT пока не поддержан
+   * @param callType вид вызова уже записанного обработчика формы расширения
    */
   public static void setEvent(Path formFile, EdtModel model, String itemId, String event, String handler,
       String callType) throws IOException {
@@ -492,55 +563,28 @@ public final class EdtFormCompositionEdit {
     if (!EVENT_NAME.matcher(eventName).matches()) {
       throw new IllegalArgumentException("Имя события пишется латиницей, как у платформы: " + eventName);
     }
-    if (callType != null && !callType.isBlank()) {
-      throw new IllegalArgumentException("Вид вызова обработчика в форме 1С:EDT пока не поддержан: в ssl31-edt "
-          + "нет образца его записи.");
-    }
+    String call = callType == null ? "" : callType.trim();
     String procedure = handler == null ? "" : handler.trim();
     if (!procedure.isEmpty() && !HANDLER_NAME.matcher(procedure).matches()) {
       throw new IllegalArgumentException("Имя процедуры модуля - идентификатор: " + procedure);
     }
+    String[] updatedCall = { call };
     edit(formFile, model, form -> {
       boolean isForm = itemId == null || itemId.isBlank();
       EdtFormTree.Node node = isForm ? form.tree.form : form.tree.item(itemId.trim());
       if (node == null) {
         throw new IllegalArgumentException("В форме нет элемента с номером " + itemId + ".");
       }
-      String kind = isForm ? "Form" : form.type(node);
-      boolean inExtInfo = extInfoEvent(kind, eventName);
       Region owner = new Region(node.start, node.end);
-      Region container = owner;
-      Region extInfo = null;
-      for (EdtObjectRegions.Child child : EdtObjectRegions.children(form.xml, owner)) {
-        if (EXT_INFO.equals(child.name())) {
-          extInfo = child.region();
+      Region extInfo = EdtObjectRegions.children(form.xml, owner).stream()
+          .filter(c -> EXT_INFO.equals(c.name())).map(EdtObjectRegions.Child::region).findFirst().orElse(null);
+      EventRegion existing = existingEvent(form.xml, owner, extInfo, eventName, call);
+      if (existing != null) {
+        Region current = existing.region;
+        updatedCall[0] = existing.callType;
+        if (procedure.isEmpty()) {
+          return List.of(removal(form.xml, current.start(), current.end()));
         }
-      }
-      if (inExtInfo) {
-        if (extInfo == null && isForm) {
-          throw new IllegalArgumentException("У формы этого вида нет события " + eventName + ".");
-        }
-        container = extInfo;
-      }
-      Region current = null;
-      int handlers = 0;
-      Region lastHandler = null;
-      if (container != null && !EdtObjectRegions.emptyTag(form.xml, container)) {
-        for (EdtObjectRegions.Child child : EdtObjectRegions.children(form.xml, container)) {
-          if ("handlers".equals(child.name())) {
-            handlers++;
-            lastHandler = child.region();
-            String text = form.xml.substring(child.region().start(), child.region().end());
-            if (text.contains("<event>" + eventName + "</event>")) {
-              current = child.region();
-            }
-          }
-        }
-      }
-      if (procedure.isEmpty()) {
-        return current == null ? List.of() : List.of(removal(form.xml, current.start(), current.end()));
-      }
-      if (current != null) {
         Matcher name = NAME.matcher(form.xml).region(current.start(), current.end());
         if (!name.find()) {
           throw new IllegalStateException("У обработчика " + eventName + " нет процедуры в файле.");
@@ -549,12 +593,25 @@ public final class EdtFormCompositionEdit {
             ? List.of()
             : List.of(new Edit(name.start(1), name.end(1), escape(procedure)));
       }
+      if (procedure.isEmpty()) {
+        return List.of();
+      }
+      if (!call.isEmpty()) {
+        throw new IllegalArgumentException("Такой вид вызова нового обработчика в форме 1С:EDT не поддержан.");
+      }
+      String kind = isForm ? "Form" : form.type(node);
+      boolean inExtInfo = extInfoEvent(kind, eventName);
+      if (inExtInfo && extInfo == null && isForm) {
+        throw new IllegalArgumentException("У формы этого вида нет события " + eventName + ".");
+      }
+      Region container = inExtInfo ? extInfo : owner;
       String indent = (container == null ? indent(form.xml, node.start) + INDENT
           : indent(form.xml, container.start())) + INDENT;
       String block = "<handlers>" + form.eol
           + indent + INDENT + "<event>" + eventName + "</event>" + form.eol
           + indent + INDENT + "<name>" + escape(procedure) + "</name>" + form.eol
           + indent + "</handlers>";
+      Region lastHandler = eventRegions(form.xml, container).stream().reduce((previous, next) -> next).orElse(null);
       if (lastHandler != null) {
         int at = lineEnd(form.xml, lastHandler.end());
         return List.of(new Edit(at, at, indent + block + form.eol));
@@ -582,11 +639,52 @@ public final class EdtFormCompositionEdit {
           : classOf(form, xsiType(form.xml, container));
       int at = EdtFormItemPropertyEdit.insertionPoint(form.xml, container, containerClass, "handlers");
       return List.of(new Edit(at, at, indent + block + form.eol));
-    }, updated -> requireEvent(updated, itemId, eventName, procedure));
+    }, updated -> requireEvent(updated, itemId, eventName, updatedCall[0], procedure));
+  }
+
+  private record EventRegion(Region region, String callType) {
+  }
+
+  /** Записанные обработчики остаются в своём контейнере и сохраняют вид вызова. */
+  private static EventRegion existingEvent(String xml, Region owner, Region extInfo, String name, String call)
+      throws XMLStreamException {
+    List<Region> handlers = new ArrayList<>(eventRegions(xml, owner));
+    handlers.addAll(eventRegions(xml, extInfo));
+    List<EventRegion> alternatives = new ArrayList<>();
+    for (Region handler : handlers) {
+      String value = xml.substring(handler.start(), handler.end());
+      if (!value.contains("<event>" + name + "</event>")) {
+        continue;
+      }
+      Matcher callType = Pattern.compile("<callType>([^<]*)</callType>").matcher(value);
+      String type = callType.find() ? callType.group(1)
+          : "EventHandlerExtension".equals(xsiType(xml, handler)) ? "Before" : "";
+      EventRegion entry = new EventRegion(handler, type);
+      if (call.equals(type)) {
+        return entry;
+      }
+      alternatives.add(entry);
+    }
+    if (call.isEmpty() && alternatives.size() == 1) {
+      return alternatives.getFirst();
+    }
+    if (call.isEmpty() && alternatives.size() > 1) {
+      throw new IllegalArgumentException("У события " + name + " несколько обработчиков. Укажите вид вызова.");
+    }
+    return null;
+  }
+
+  private static List<Region> eventRegions(String xml, Region container) throws XMLStreamException {
+    return container == null || EdtObjectRegions.emptyTag(xml, container) ? List.of()
+        : EdtObjectRegions.children(xml, container).stream().filter(c -> "handlers".equals(c.name()))
+            .map(EdtObjectRegions.Child::region).toList();
   }
 
   /** Где EDT держит обработчик: в описании вида или у самого элемента; неизвестное - отказ. */
   private static boolean extInfoEvent(String kind, String event) {
+    if ("SpreadsheetDocumentField".equals(kind)) {
+      kind = "SpreadSheetDocumentField";
+    }
     if ("Form".equals(kind)) {
       if (FORM_EVENTS.contains(event)) {
         return false;
@@ -605,6 +703,14 @@ public final class EdtFormCompositionEdit {
     }
     throw new IllegalArgumentException("Куда 1С:EDT пишет обработчик события " + event + " у вида " + kind
         + ", не известно: в ssl31-edt такого обработчика нет.");
+  }
+
+  /** Правит настройку командного интерфейса в исходном Form.form. */
+  public static void editCommandInterface(Path form, EdtModel model, String payload) throws IOException {
+    FormCommandInterface.Edit request = FormCommandInterface.parseEdit(payload);
+    edit(form, model, current -> FormCommandInterface.patches(current.xml, true, request).stream()
+        .map(p -> new Edit(p.start(), p.end(), p.text())).toList(),
+        result -> FormCommandInterface.verify(result.commandInterface, request));
   }
 
   // ---------- общее ----------
@@ -645,6 +751,8 @@ public final class EdtFormCompositionEdit {
     final EPackage formPackage;
     final EClass formClass;
     final EdtModel model;
+    final FormContentDto content;
+    EdtFormDynamicListFiles.Change dynamicListFiles;
     final String eol;
     final List<Entry> attributes = new ArrayList<>();
     final List<Entry> commands = new ArrayList<>();
@@ -680,7 +788,13 @@ public final class EdtFormCompositionEdit {
           }
         }
       }
-      collectTypes(EdtFormContent.read(EdtObjectReader.parse(xml), model).items);
+      this.content = EdtFormContent.read(EdtObjectReader.parse(xml), model);
+      collectTypes(content.items);
+    }
+
+    FormDynamicListDto dynamicList(String path) {
+      return content.attributes.stream().filter(attribute -> path.equals(attribute.name))
+          .findFirst().map(attribute -> attribute.dynamicList).orElse(null);
     }
 
     private static Entry entry(String xml, Region region, Entry owner) {
@@ -739,6 +853,18 @@ public final class EdtFormCompositionEdit {
     void verify(FormContentDto updated);
   }
 
+  private static void editAttribute(Path formFile, EdtModel model, Change change, Check check) throws IOException {
+    if (formFile.getFileSystem() != FileSystems.getDefault()) {
+      edit(formFile, model, change, check);
+      return;
+    }
+    // Вне CLI реквизит и его внешний файл настроек тоже публикуются одной правкой.
+    try (WriteSession session = WriteSession.open()) {
+      edit(session.path(formFile), model, change, check);
+      session.publish();
+    }
+  }
+
   private static void edit(Path formFile, EdtModel model, Change change, Check check) throws IOException {
     if (!Files.isRegularFile(formFile)) {
       throw new IllegalArgumentException("Файл формы не найден: " + formFile);
@@ -747,6 +873,7 @@ public final class EdtFormCompositionEdit {
     if (owner != null) {
       EdtSupportRules.ensureEditable(owner);
     }
+    EdtAdoptedForms.ensureEditable(formFile);
     EdtOrdinaryForms.refuse(formFile);
     try {
       ConfigurationLanguage.with(formFile, () -> {
@@ -756,8 +883,10 @@ public final class EdtFormCompositionEdit {
             ? Files.readString(appearanceFile, StandardCharsets.UTF_8)
             : null;
         List<Edit> edits;
+        Form form;
         try {
-          edits = change.edits(new Form(xml, appearance, model));
+          form = new Form(xml, appearance, model);
+          edits = change.edits(form);
         } catch (XMLStreamException error) {
           throw new IOException("Не удалось разобрать форму: " + formFile, error);
         }
@@ -770,6 +899,9 @@ public final class EdtFormCompositionEdit {
             : patched(appearance, edits.stream().filter(e -> !e.inForm()).toList());
         EdtFormTree.parse(updated);
         check.verify(EdtFormContent.read(EdtObjectReader.parse(updated), model));
+        if (form.dynamicListFiles != null) {
+          form.dynamicListFiles.apply(formFile);
+        }
         Files.writeString(formFile, updated, StandardCharsets.UTF_8);
         if (updatedAppearance != null && !updatedAppearance.equals(appearance)) {
           Files.writeString(appearanceFile, updatedAppearance, StandardCharsets.UTF_8);
@@ -793,6 +925,27 @@ public final class EdtFormCompositionEdit {
   }
 
   // ---------- записи ----------
+
+  private static String nextEntryId(Path formFile, String feature, List<Entry> current) throws IOException {
+    EdtObjectReader.EdtNode base = EdtAdoptedForms.readBase(formFile);
+    Integer baseMax = base == null ? null : base.list(feature).stream()
+      .filter(node -> !node.property("id").isEmpty())
+      .mapToInt(node -> entryId(node.property("name"), node.property("id"))).max().orElse(0);
+    return FormCompositionEdit.nextEntryId(maxId(current), baseMax);
+  }
+
+  private static void ensureOwnEntry(Path formFile, String feature, Entry entry) throws IOException {
+    EdtObjectReader.EdtNode base = EdtAdoptedForms.readBase(formFile);
+    if (base == null) {
+      return;
+    }
+    List<EdtObjectReader.EdtNode> candidates = base.list(feature);
+    if (entry.owner != null) {
+      candidates = candidates.stream().filter(owner -> EdtAdoptedForms.sameEntry(owner, entry.owner.id, entry.owner.name))
+          .flatMap(owner -> owner.list("columns").stream()).toList();
+    }
+    EdtAdoptedForms.ensureOwnEntry(candidates, entry.id, entry.name);
+  }
 
   private static Entry entry(List<Entry> entries, String name) {
     return entries.stream().filter(e -> name.equals(e.name)).findFirst().orElse(null);
@@ -822,13 +975,17 @@ public final class EdtFormCompositionEdit {
   private static int maxId(List<Entry> entries) {
     int max = 0;
     for (Entry entry : entries) {
-      try {
-        max = Math.max(max, Integer.parseInt(entry.id));
-      } catch (NumberFormatException e) {
-        throw new IllegalArgumentException("Нечисловой номер " + entry.name + ": " + entry.id, e);
-      }
+      max = Math.max(max, entryId(entry.name, entry.id));
     }
     return max;
+  }
+
+  private static int entryId(String name, String id) {
+    try {
+      return Integer.parseInt(id);
+    } catch (NumberFormatException error) {
+      throw new IllegalArgumentException("Нечисловой номер " + name + ": " + id, error);
+    }
   }
 
   private static boolean covers(String path, String value) {
@@ -840,9 +997,16 @@ public final class EdtFormCompositionEdit {
         && (type.typeSets == null || type.typeSets.isEmpty())) {
       throw new IllegalArgumentException("Не задан тип " + owner + ".");
     }
-    if (type.types != null && type.types.contains("cfg:DynamicList")) {
-      throw new IllegalArgumentException("Динамический список добавляется с настройками запроса и списка: "
-          + "такая правка пока не поддержана.");
+    if (FormDynamicListDto.in(type)) {
+      FormDynamicListDto.checkType(type, false);
+    }
+  }
+
+  private static void checkAttributeType(MdTypeDescriptionDto type, String path) {
+    if (FormDynamicListDto.in(type)) {
+      FormDynamicListDto.checkType(type, !path.contains("."));
+    } else {
+      checkType(type, path);
     }
   }
 
@@ -892,16 +1056,104 @@ public final class EdtFormCompositionEdit {
       checkType(column.type, column.name);
       out.append(in).append(columnXml(form, column, String.valueOf(++columnId), in)).append(eol);
     }
-    String typeName = def.type.types != null && def.type.types.size() == 1 ? def.type.types.get(0) : "";
-    if ("v8:ValueListType".equals(typeName)) {
-      // Тип элементов списка значений EDT пишет всегда, пустым - если он не задан
-      out.append(in).append("<extInfo xsi:type=\"form:ValueListExtInfo\">").append(eol)
-          .append(in).append(INDENT).append("<itemValueType/>").append(eol)
-          .append(in).append("</extInfo>").append(eol);
-    } else if ("mxl:SpreadsheetDocument".equals(typeName)) {
-      out.append(in).append("<extInfo xsi:type=\"form:SpreadsheetDocumentExtInfo\"/>").append(eol);
+    String extInfo = def.dynamicList == null
+        ? attributeExtInfo(def.type, in, eol) : dynamicListXml(def.dynamicList, in, eol);
+    if (extInfo != null) {
+      out.append(in).append(extInfo).append(eol);
     }
     return out.append(indent).append("</attributes>").toString();
+  }
+
+  private static String attributeExtInfo(MdTypeDescriptionDto type, String indent, String eol) {
+    String typeName = type.types != null && type.types.size() == 1 ? type.types.getFirst() : "";
+    if ("v8:ValueListType".equals(typeName)) {
+      // Тип элементов списка значений EDT пишет всегда, пустым - если он не задан
+      return "<extInfo xsi:type=\"form:ValueListExtInfo\">" + eol
+          + indent + INDENT + "<itemValueType/>" + eol + indent + "</extInfo>";
+    } else if ("mxl:SpreadsheetDocument".equals(typeName)) {
+      return "<extInfo xsi:type=\"form:SpreadsheetDocumentExtInfo\"/>";
+    }
+    return null;
+  }
+
+  private static String dynamicListXml(FormDynamicListDto source, String indent, String eol) {
+    String inner = indent + INDENT;
+    StringBuilder out = new StringBuilder("<extInfo xsi:type=\"form:DynamicListExtInfo\">").append(eol);
+    appendDynamicScalar(out, "queryText", source.queryText(), inner, eol);
+    appendDynamicScalar(out, "mainTable", source.mainTable(), inner, eol);
+    appendDynamicScalar(out, "dynamicDataRead", dynamicFlag(source.dynamicDataRead()), inner, eol);
+    appendDynamicScalar(out, "autoFillAvailableFields", "true", inner, eol);
+    appendDynamicScalar(out, "customQuery", dynamicFlag(source.customQuery()), inner, eol);
+    appendDynamicScalar(out, "autoSaveUserSettings", "true", inner, eol);
+    appendDynamicScalar(out, "getInvisibleFieldPresentations", "true", inner, eol);
+    return out.append(indent).append("</extInfo>").toString();
+  }
+
+  private static void appendDynamicScalar(StringBuilder out, String name, String value, String indent, String eol) {
+    if (!value.isEmpty()) {
+      out.append(indent).append(dynamicScalar(name, value, eol)).append(eol);
+    }
+  }
+
+  private static String dynamicScalar(String name, String value, String eol) {
+    return "<" + name + ">" + escape(value).replace("\n", eol) + "</" + name + ">";
+  }
+
+  private static String dynamicFlag(boolean value) {
+    return value ? "true" : "";
+  }
+
+  private static FormDynamicListDto editDynamicList(Form form, Entry entry, FormDynamicListDto before,
+      AttributeDef def, EClass attributeClass, String indent, List<Edit> edits) throws XMLStreamException {
+    boolean dynamic = def.type != null ? FormDynamicListDto.in(def.type) : before != null;
+    if (def.dynamicList != null && !dynamic) {
+      throw new IllegalArgumentException("Настройка источника есть только у динамического списка.");
+    }
+    if (!dynamic && before == null) {
+      return null;
+    }
+    Region extInfo = child(form.xml, entry, "extInfo");
+    if (!dynamic) {
+      if (extInfo != null) {
+        String element = attributeExtInfo(def.type, indent, form.eol);
+        edits.add(element == null ? removal(form.xml, extInfo.start(), extInfo.end())
+            : new Edit(extInfo.start(), extInfo.end(), element));
+      }
+      return null;
+    }
+    FormDynamicListDto after = (before == null ? FormDynamicListDto.defaults() : before).update(def.dynamicList);
+    if (extInfo == null || before == null || form.xml.charAt(extInfo.end() - 2) == '/') {
+      edits.add(feature(form, entry, attributeClass, "extInfo", dynamicListXml(after, indent, form.eol), indent));
+    } else {
+      EClass info = classOf(form, "DynamicListExtInfo");
+      String inner = indent + INDENT;
+      dynamicSourceEdit(form, extInfo, info, "queryText", before.queryText(), after.queryText(), inner, edits);
+      dynamicSourceEdit(form, extInfo, info, "mainTable", before.mainTable(), after.mainTable(), inner, edits);
+      dynamicSourceEdit(form, extInfo, info, "dynamicDataRead",
+          dynamicFlag(before.dynamicDataRead()), dynamicFlag(after.dynamicDataRead()), inner, edits);
+      dynamicSourceEdit(form, extInfo, info, "customQuery",
+          dynamicFlag(before.customQuery()), dynamicFlag(after.customQuery()), inner, edits);
+    }
+    return after;
+  }
+
+  private static void dynamicSourceEdit(Form form, Region extInfo, EClass info, String name, String before,
+      String after, String indent, List<Edit> edits) throws XMLStreamException {
+    if (before.equals(after)) {
+      return;
+    }
+    for (EdtObjectRegions.Child property : EdtObjectRegions.children(form.xml, extInfo)) {
+      if (name.equals(property.name())) {
+        Region current = property.region();
+        edits.add(after.isEmpty() ? removal(form.xml, current.start(), current.end())
+            : new Edit(current.start(), current.end(), dynamicScalar(name, after, form.eol)));
+        return;
+      }
+    }
+    if (!after.isEmpty()) {
+      int at = EdtFormItemPropertyEdit.insertionPoint(form.xml, extInfo, info, name);
+      edits.add(new Edit(at, at, indent + dynamicScalar(name, after, form.eol) + form.eol));
+    }
   }
 
   private static String columnXml(Form form, AttributeDef column, String id, String indent) {
@@ -961,6 +1213,18 @@ public final class EdtFormCompositionEdit {
             form.formClass, feature)
         : lineEnd(form.xml, entries.get(entries.size() - 1).end);
     return new Edit(at, at, INDENT + block + form.eol);
+  }
+
+  private static void attributeFlag(Form form, Entry entry, EClass eClass, String name, Boolean value,
+      String indent, List<Edit> edits) throws XMLStreamException {
+    if (Boolean.TRUE.equals(value)) {
+      edits.add(feature(form, entry, eClass, name, "<" + name + ">true</" + name + ">", indent));
+    } else if (Boolean.FALSE.equals(value)) {
+      Region current = child(form.xml, entry, name);
+      if (current != null) {
+        edits.add(removal(form.xml, current.start(), current.end()));
+      }
+    }
   }
 
   /** Свойство записи: на месте прежнего либо на своё место по порядку схемы. */
@@ -1044,6 +1308,13 @@ public final class EdtFormCompositionEdit {
 
   // ---------- сверка ----------
 
+  private static void requireDynamicList(FormContentDto content, String path, FormDynamicListDto expected) {
+    if (expected != null && content.attributes.stream().noneMatch(attribute ->
+        path.equals(attribute.name) && expected.equals(attribute.dynamicList))) {
+      throw new IllegalStateException("Не прочитался источник динамического списка " + path + ".");
+    }
+  }
+
   private static void requireAttribute(FormContentDto content, String path, boolean present) {
     int dot = path.indexOf('.');
     String owner = dot < 0 ? path : path.substring(0, dot);
@@ -1072,7 +1343,7 @@ public final class EdtFormCompositionEdit {
     }
   }
 
-  private static void requireEvent(FormContentDto content, String itemId, String event, String handler) {
+  private static void requireEvent(FormContentDto content, String itemId, String event, String callType, String handler) {
     List<FormEventDto> events;
     if (itemId == null || itemId.isBlank()) {
       events = content.events;
@@ -1080,7 +1351,8 @@ public final class EdtFormCompositionEdit {
       FormItemDto item = findItem(content.items, itemId.trim());
       events = item == null ? List.of() : item.events;
     }
-    String written = events.stream().filter(e -> event.equals(e.name)).map(e -> e.handler).findFirst().orElse("");
+    String written = events.stream().filter(e -> event.equals(e.name)
+        && callType.equals(e.callType == null ? "" : e.callType)).map(e -> e.handler).findFirst().orElse("");
     if (!written.equals(handler)) {
       throw new IllegalStateException("После правки обработчик события " + event + " - \"" + written
           + "\", а ожидали \"" + handler + "\".");

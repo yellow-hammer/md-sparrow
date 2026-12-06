@@ -39,6 +39,9 @@ public final class FormAttributeDto {
   /** Основной реквизит формы. */
   public boolean main;
 
+  /** Для реквизита формы: платформа сохраняет данные между открытиями. У колонки свойства нет. */
+  public Boolean savedData;
+
   /** Колонки реквизита-таблицы. */
   public List<FormAttributeDto> columns = new ArrayList<>();
 
@@ -49,4 +52,7 @@ public final class FormAttributeDto {
    * синонимами оттуда же.
    */
   public String mainTable;
+
+  /** Источник данных реквизита типа «Динамический список». */
+  public FormDynamicListDto dynamicList;
 }

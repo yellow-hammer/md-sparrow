@@ -35,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -80,7 +81,11 @@ public final class FormItemPropertyEdit {
     String xml = Files.readString(formXml, StandardCharsets.UTF_8);
     Map<String, List<FormItemPropertyDto>> dictionary = FormItemPropertyDictionary.forVersion(version);
     List<XmlGranularPatch.Replacement> replacements = new ArrayList<>();
-    for (FormItemPropertyChangeDto change : changes) {
+    // У поля конфигуратор выгружает цвет текста перед шрифтом, в том числе при вставке обоих узлов.
+    List<FormItemPropertyChangeDto> ordered = changes.stream()
+      .sorted(Comparator.comparing(change -> "Font".equals(change.property)))
+      .toList();
+    for (FormItemPropertyChangeDto change : ordered) {
       replacement(xml, dictionary, change).ifPresent(replacements::add);
     }
     if (replacements.isEmpty()) {
@@ -97,8 +102,8 @@ public final class FormItemPropertyEdit {
   private static Optional<XmlGranularPatch.Replacement> replacement(
     String xml,
     Map<String, List<FormItemPropertyDto>> dictionary,
-    FormItemPropertyChangeDto change) {
-    String itemId = required(change.itemId, "itemId");
+    FormItemPropertyChangeDto change) throws IOException {
+    String itemId = change.itemId == null ? null : required(change.itemId, "itemId");
     String name = required(change.property, "property");
     FormItemRegion item = findItem(xml, itemId);
     FormItemPropertyDto spec = FormItemPropertyDictionary.find(dictionary, item.type(), name)
@@ -108,17 +113,55 @@ public final class FormItemPropertyEdit {
       throw new IllegalArgumentException("свойство " + name + " записано атрибутом, точечная запись его не меняет");
     }
     MdObjectXmlRegions.Region current = item.properties().get(name);
-    if (change.value == null) {
-      return current == null ? Optional.empty() : Optional.of(removal(xml, current));
+    boolean appearance = FormStructuredProperty.supportedKind(spec.kind);
+    FormStructuredProperty value = change.structuredValue;
+    if (value != null && (!appearance || change.value != null)) {
+      throw new IllegalArgumentException("Свойство " + name + " не принимает такое составное значение.");
     }
-    String elementXml = elementXml(spec, name, change.value);
+    if (appearance && !change.clearing()) {
+      if (value == null && "color".equals(spec.kind)) {
+        value = FormAppearance.readColor(change.value);
+      }
+      if (value == null) {
+        throw new IllegalArgumentException("Свойство " + name + " требует составное типизированное значение.");
+      }
+      value = value.validated(spec.kind, spec.values, spec.fields);
+    }
+    if (current != null && value != null && "picture".equals(spec.kind)) {
+      return Optional.of(FormAppearance.replacePictureReference(xml, current.start(), value));
+    }
+    boolean localized = "localString".equals(spec.kind) || "formattedString".equals(spec.kind);
+    if (localized && current != null) {
+      return FormLocalizedProperty.change(xml, current.start(), current.end(), change.value);
+    }
+    if (change.clearing() && (change.value == null || localized || appearance)) {
+      return current == null ? Optional.empty() : Optional.of(FormLocalizedProperty.remove(xml, current.start(), current.end()));
+    }
+    String elementXml = value == null ? elementXml(spec, name, change.value)
+      : FormAppearance.element(xml, name, spec.kind, value);
     if (current != null) {
       return Optional.of(new XmlGranularPatch.Replacement(
         current.start(),
         current.end(),
         XmlGranularPatch.formatReplacementPreservingIndent(xml, current.start(), elementXml)));
     }
+    if (itemId == null && "Title".equals(name) && !item.properties().isEmpty()) {
+      // Заголовок самой формы конфигуратор выгружает первым, до свойств основного реквизита.
+      return Optional.of(insertBeforeProperty(xml, item.properties().values().iterator().next(), elementXml));
+    }
+    if ("TextColor".equals(name) && item.properties().containsKey("Font")) {
+      return Optional.of(insertBeforeProperty(xml, item.properties().get("Font"), elementXml));
+    }
     return Optional.of(insertion(xml, item, elementXml));
+  }
+
+  private static XmlGranularPatch.Replacement insertBeforeProperty(
+    String xml, MdObjectXmlRegions.Region anchor, String elementXml) {
+    int first = anchor.start();
+    String indent = XmlGranularPatch.currentLineIndent(xml, first);
+    int start = xml.substring(first - indent.length(), first).equals(indent) ? first - indent.length() : first;
+    return new XmlGranularPatch.Replacement(start, start,
+      XmlGranularPatch.formatInsertion(xml, indent, elementXml) + XmlGranularPatch.fileEol(xml));
   }
 
   /** Свойства нет в файле: добавляем узел перед составом элемента, у пустого тега раскрываем сам тег. */
@@ -136,21 +179,6 @@ public final class FormItemPropertyEdit {
       item.insertPos(),
       item.insertPos(),
       XmlGranularPatch.formatInsertion(xml, item.insertIndent(), elementXml) + eol);
-  }
-
-  /** Убирает узел свойства вместе с отступом его строки, чтобы не осталось пустой строки. */
-  private static XmlGranularPatch.Replacement removal(String xml, MdObjectXmlRegions.Region current) {
-    int from = current.start();
-    while (from > 0 && (xml.charAt(from - 1) == ' ' || xml.charAt(from - 1) == '\t')) {
-      from--;
-    }
-    if (from > 0 && xml.charAt(from - 1) == '\n') {
-      from--;
-    }
-    if (from > 0 && xml.charAt(from - 1) == '\r') {
-      from--;
-    }
-    return new XmlGranularPatch.Replacement(from, current.end(), "");
   }
 
   /** Узел свойства в том виде, в каком его пишет платформа. */
@@ -207,14 +235,30 @@ public final class FormItemPropertyEdit {
     throws JAXBException {
     FormContentDto content = FormContentRead.read(bytes, version);
     for (FormItemPropertyChangeDto change : changes) {
-      FormItemDto item = findItem(content.items, change.itemId);
-      if (item == null) {
-        throw new IllegalStateException("после записи в форме нет элемента " + change.itemId);
+      Map<String, String> properties = content.properties;
+      Map<String, FormStructuredProperty> structured = content.structuredProperties;
+      if (change.itemId != null) {
+        FormItemDto item = findItem(content.items, change.itemId);
+        if (item == null) {
+          throw new IllegalStateException("после записи в форме нет элемента " + change.itemId);
+        }
+        properties = item.properties;
+        structured = item.structuredProperties;
       }
-      String written = item.properties.get(change.property);
-      if (!sameValue(written, change.value)) {
+      String written = properties.get(change.property);
+      FormStructuredProperty appearance = structured.get(change.property);
+      boolean matches;
+      if (change.structuredValue != null) {
+        matches = FormAppearance.withDesignerDefaults(change.structuredValue).equals(appearance);
+      } else if (appearance != null && change.value != null) {
+        matches = appearance.equals(FormAppearance.readColor(change.value));
+      } else {
+        matches = appearance == null && sameValue(written, change.value);
+      }
+      if (!matches) {
         throw new IllegalStateException(
-          "свойство " + change.property + " записано как " + written + ", а ожидали " + change.value);
+          "свойство " + change.property + " записано как " + (appearance == null ? written : appearance)
+            + ", а ожидали " + (change.structuredValue == null ? change.value : change.structuredValue));
       }
     }
   }

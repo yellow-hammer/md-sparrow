@@ -30,7 +30,7 @@ package io.github.yellowhammer.designerxml.cf;
  */
 public final class FormItemPropertyChangeDto {
 
-  /** Идентификатор элемента формы: атрибут {@code id}. */
+  /** Идентификатор элемента формы: атрибут {@code id}; не задан - свойства самой формы. */
   public String itemId;
 
   /** Имя узла свойства в XML: {@code Visible}, {@code Title}. */
@@ -38,4 +38,11 @@ public final class FormItemPropertyChangeDto {
 
   /** Новое значение как в файле; не задано - свойство убирается из файла. */
   public String value;
+
+  /** Новое составное значение. Без обоих значений свойство убирается. */
+  public FormStructuredProperty structuredValue;
+
+  public boolean clearing() {
+    return structuredValue == null && (value == null || value.isEmpty());
+  }
 }

@@ -74,6 +74,21 @@ class FormItemStructureEditTest {
   }
 
   @Test
+  void commandBarWithGroupAndButtonUsesNativeNodes() throws Exception {
+    String id = FormItemStructureEdit.add(form, SchemaVersion.V2_20, null, null, """
+        {"type":"CommandBar","name":"НоваяПанель","items":[
+          {"type":"ButtonGroup","name":"НоваяГруппаКнопок","items":[
+            {"type":"Button","name":"НоваяКнопка","commandName":"Form.StandardCommand.Close"}
+          ]}
+        ]}
+        """);
+    assertThat(item("НоваяКнопка").properties).containsEntry("CommandName", "Form.StandardCommand.Close")
+      .containsEntry("Type", "CommandBarButton");
+    FormItemStructureEdit.delete(form, SchemaVersion.V2_20, id);
+    assertThat(text()).isEqualTo(original);
+  }
+
+  @Test
   void addedElementGetsNextIdsAndDeleteRestoresFile() throws Exception {
     FormItemDto group = item("ПодвалПереписки");
     int max = maxId();

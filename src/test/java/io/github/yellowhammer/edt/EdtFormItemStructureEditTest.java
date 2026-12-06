@@ -91,6 +91,21 @@ class EdtFormItemStructureEditTest {
   }
 
   @Test
+  void commandBarWithGroupAndButtonUsesNativeNodes() throws Exception {
+    String id = EdtFormItemStructureEdit.add(form, model, null, null, """
+        {"type":"CommandBar","name":"НоваяПанель","items":[
+          {"type":"ButtonGroup","name":"НоваяГруппаКнопок","items":[
+            {"type":"Button","name":"НоваяКнопка","commandName":"Form.StandardCommand.Close"}
+          ]}
+        ]}
+        """);
+    assertThat(text()).contains("<commandName>Form.StandardCommand.Close</commandName>");
+    EdtFormItemStructureEdit.delete(form, model, id);
+    assertThat(text()).isEqualTo(original);
+    assertThat(Files.readString(appearance, StandardCharsets.UTF_8)).isEqualTo(originalAppearance);
+  }
+
+  @Test
   void addedElementGetsNextIdsAndDeleteRestoresFile() throws Exception {
     FormItemDto group = item("ПодвалПереписки");
     int max = maxId();
@@ -287,13 +302,6 @@ class EdtFormItemStructureEditTest {
     int first = Integer.parseInt(id);
     assertThat(xml).contains("<name>НовыйЭлементУправлениеПоискомРасширеннаяПодсказка</name>\n"
         + "        <id>" + (first + 12) + "</id>");
-  }
-
-  @Test
-  void dynamicListTableIsRefused() throws Exception {
-    Path copy = copy(src.resolve("Catalogs/Валюты/Forms/ФормаСписка"), temp.resolve("list"));
-    assertThatThrownBy(() -> EdtFormItemStructureEdit.add(copy, model, null, null,
-        "{\"table\": \"ЕщёСписок\", \"dataPath\": \"Список\"}")).hasMessageContaining("динамического списка");
   }
 
   @Test

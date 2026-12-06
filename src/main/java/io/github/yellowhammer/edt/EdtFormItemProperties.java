@@ -21,6 +21,8 @@
  */
 package io.github.yellowhammer.edt;
 
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +38,8 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary.FormItemPropertyDto;
+import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
+import io.github.yellowhammer.designerxml.SchemaVersion;
 
 /**
  * Свойства элементов управляемой формы 1С:EDT.
@@ -89,6 +93,15 @@ public final class EdtFormItemProperties {
    * @return вид элемента - его свойства
    */
   public static Map<String, List<FormItemPropertyDto>> all(EdtModel model) {
+    return all(model, SchemaVersion.V2_22);
+  }
+
+  /** Словарь цветов и шрифтов учитывает версию платформы конкретной формы. */
+  public static Map<String, List<FormItemPropertyDto>> all(EdtModel model, Path formFile) throws IOException {
+    return all(model, EdtFormItemStructureEdit.schemaVersion(formFile));
+  }
+
+  private static Map<String, List<FormItemPropertyDto>> all(EdtModel model, SchemaVersion version) {
     Map<String, List<FormItemPropertyDto>> dictionary = new TreeMap<>();
     EPackage form = model.packageOf(FORM);
     if (form == null) {
@@ -111,17 +124,17 @@ public final class EdtFormItemProperties {
         // Украшение схема зовёт по существу: Label и Picture, а панель -
         // LabelDecoration и PictureDecoration
         String name = kinds.getValue().equals("Decoration") ? kind + "Decoration" : kind;
-        dictionary.put(name, properties(name, item, extInfo(form, kind)));
+        dictionary.put(name, properties(name, item, extInfo(form, kind), version));
       }
     }
     for (String kind : SINGLE_KINDS) {
       if (form.getEClassifier(kind) instanceof EClass single) {
-        dictionary.put(kind, properties(kind, single, extInfo(form, kind)));
+        dictionary.put(kind, properties(kind, single, extInfo(form, kind), version));
       }
     }
     // Свойства самой формы панель показывает так же, как свойства элемента
     if (form.getEClassifier("Form") instanceof EClass formClass) {
-      dictionary.put("Form", properties("Form", formClass, null));
+      dictionary.put("Form", properties("Form", formClass, null, version));
     }
     ALIASES.forEach((kind, alias) -> {
       List<FormItemPropertyDto> properties = dictionary.get(kind);
@@ -174,7 +187,7 @@ public final class EdtFormItemProperties {
    * у конфигуратора нет, панель не показывает: у неё нет для них ни подписей,
    * ни значений.
    */
-  private static List<FormItemPropertyDto> properties(String kind, EClass item, EClass extInfo) {
+  private static List<FormItemPropertyDto> properties(String kind, EClass item, EClass extInfo, SchemaVersion version) {
     List<FormItemPropertyDto> properties = new ArrayList<>();
     java.util.Set<String> seen = new java.util.LinkedHashSet<>();
     for (EClass source : extInfo == null ? List.of(item) : List.of(item, extInfo)) {
@@ -188,7 +201,7 @@ public final class EdtFormItemProperties {
         }
         FormItemPropertyDto designer = EdtFormPropertyNames.property(kind, feature.getName());
         if (designer != null) {
-          properties.add(property(feature, designer));
+          properties.add(property(feature, designer, version));
         }
       }
     }
@@ -204,11 +217,18 @@ public final class EdtFormItemProperties {
 
   /** Описание одного свойства: вид значения и допустимые варианты. */
   /** Свойство метамодели EDT под именем и значениями конфигуратора. */
-  private static FormItemPropertyDto property(EStructuralFeature feature, FormItemPropertyDto designer) {
+  private static FormItemPropertyDto property(EStructuralFeature feature, FormItemPropertyDto designer, SchemaVersion version) {
     FormItemPropertyDto dto = new FormItemPropertyDto();
     dto.name = designer.name;
     dto.attribute = designer.attribute;
-    dto.kind = kindOfValue(feature);
+    String appearance = EdtFormAppearance.kind(feature);
+    dto.kind = appearance == null ? kindOfValue(feature) : appearance;
+    if (appearance != null) {
+      dto.values = EdtFormAppearance.variants(appearance, version);
+      if ("font".equals(appearance)) {
+        dto.fields = FormStructuredProperty.FONT_FIELDS;
+      }
+    }
     if (feature.getEType() instanceof EEnum type) {
       List<String> values = new ArrayList<>();
       for (EEnumLiteral literal : type.getELiterals()) {
@@ -230,6 +250,9 @@ public final class EdtFormItemProperties {
     }
     if (feature.getEType().getName().equals(LOCAL_STRING)) {
       return "string";
+    }
+    if (feature instanceof EReference) {
+      return "complex";
     }
     String type = feature.getEType().getInstanceClassName();
     if ("boolean".equals(type) || "java.lang.Boolean".equals(type)) {
