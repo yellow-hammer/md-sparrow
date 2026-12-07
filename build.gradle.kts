@@ -35,7 +35,7 @@ repositories {
 }
 
 group = "io.github.yellowhammer"
-version = "0.7.1"
+version = "0.8.0"
 
 // Корень XSD: каталог submodule `resources/namespace-forest/` (см. .gitmodules, gradle.properties `xsd.root`).
 val xsdRootPath = (findProperty("xsd.root") as String?) ?: "resources/namespace-forest"
