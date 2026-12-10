@@ -23,6 +23,7 @@ package io.github.yellowhammer.designerxml.cf;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.reflect.JaxbReflect;
+import io.github.yellowhammer.edt.EdtSupportRules;
 
 import jakarta.xml.bind.JAXBElement;
 import jakarta.xml.bind.JAXBException;
@@ -214,6 +215,11 @@ public final class SpreadsheetRead {
     if (MxlSpreadsheet.isMxl(file)) {
       MxlSpreadsheet.setCellText(file, row, column, text == null ? "" : text);
       return;
+    }
+    if (EdtSupportRules.sourceRoot(file) != null) {
+      EdtSupportRules.ensureEditable(file);
+    } else {
+      SupportRules.ensureEditable(file);
     }
     String xml = java.nio.file.Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
     String updated = replaceCell(xml, row, column, text == null ? "" : text, parameter);
@@ -561,6 +567,7 @@ public final class SpreadsheetRead {
   private static Map<String, Object> format(Object source) {
     Map<String, Object> out = new LinkedHashMap<>();
     putInt(out, "font", JaxbReflect.getOptional(source, "getFont"));
+    putInt(out, "border", JaxbReflect.getOptional(source, "getBorder"));
     putInt(out, "leftBorder", JaxbReflect.getOptional(source, "getLeftBorder"));
     putInt(out, "topBorder", JaxbReflect.getOptional(source, "getTopBorder"));
     putInt(out, "rightBorder", JaxbReflect.getOptional(source, "getRightBorder"));
