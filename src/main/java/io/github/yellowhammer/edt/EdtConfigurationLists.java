@@ -28,7 +28,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import io.github.yellowhammer.designerxml.Cancellation;
 import io.github.yellowhammer.designerxml.cf.ChildObjectEntry;
@@ -118,9 +117,18 @@ public final class EdtConfigurationLists {
   public static List<SubsystemTreeBuilder.SubsystemNodeDto> subsystems(Path configurationMdo, EdtModel model)
       throws IOException {
     Path sourceRoot = configurationMdo.getParent().getParent();
+    return subsystemsIn(sourceRoot, names(configurationMdo, model, "Subsystem"));
+  }
+
+  /** На каждом уровне состав и порядок задаёт описание владельца. */
+  private static List<SubsystemTreeBuilder.SubsystemNodeDto> subsystemsIn(Path owner, List<String> names)
+      throws IOException {
     List<SubsystemTreeBuilder.SubsystemNodeDto> nodes = new ArrayList<>();
-    for (String name : names(configurationMdo, model, "Subsystem")) {
-      Path subsystemMdo = sourceRoot.resolve("Subsystems").resolve(name).resolve(name + ".mdo");
+    for (String name : names) {
+      if (name.isBlank() || name.contains("/") || name.contains("\\") || name.equals("..") || name.equals(".")) {
+        continue;
+      }
+      Path subsystemMdo = owner.resolve("Subsystems").resolve(name).resolve(name + ".mdo");
       if (Files.isRegularFile(subsystemMdo)) {
         nodes.add(subsystem(subsystemMdo));
       }
@@ -132,22 +140,11 @@ public final class EdtConfigurationLists {
   private static SubsystemTreeBuilder.SubsystemNodeDto subsystem(Path subsystemMdo) throws IOException {
     Cancellation.checkpoint();
     EdtObjectReader.EdtNode node = EdtObjectReader.read(subsystemMdo);
-    List<SubsystemTreeBuilder.SubsystemNodeDto> children = new ArrayList<>();
-    Path nested = subsystemMdo.getParent().resolve("Subsystems");
-    if (Files.isDirectory(nested)) {
-      try (Stream<Path> directories = Files.list(nested)) {
-        for (Path child : directories.filter(Files::isDirectory).sorted().toList()) {
-          Path childMdo = child.resolve(child.getFileName() + ".mdo");
-          if (Files.isRegularFile(childMdo)) {
-            children.add(subsystem(childMdo));
-          }
-        }
-      }
-    }
+    List<String> children = node.list("subsystems").stream().map(EdtObjectReader.EdtNode::value).toList();
     return new SubsystemTreeBuilder.SubsystemNodeDto(
         node.name(),
         subsystemMdo.toAbsolutePath().normalize().toString(),
         node.list("content").stream().map(EdtObjectReader.EdtNode::value).filter(ref -> !ref.isEmpty()).toList(),
-        children);
+        subsystemsIn(subsystemMdo.getParent(), children));
   }
 }

@@ -23,6 +23,7 @@ package io.github.yellowhammer.edt;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +102,34 @@ class EdtConfigurationListsTest {
     SubsystemTreeBuilder.SubsystemNodeDto first = edt.get(0);
     assertThat(first.children()).isNotEmpty();
     assertThat(first.contentRefs()).isNotEmpty();
+  }
+
+  @Test
+  void вложенностьИПорядокОпределяетРодитель(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+    Path configuration = Files.copy(edtConfiguration, Files.createDirectories(dir.resolve("Configuration"))
+        .resolve(edtConfiguration.getFileName()));
+    Path source = edtConfiguration.getParent().getParent().resolve("Subsystems");
+    List<String> roots = EdtConfigurationLists.names(edtConfiguration, model, "Subsystem");
+    Path parent = copySubsystem(source, dir, roots.getFirst());
+    List<String> children = EdtObjectReader.read(parent).list("subsystems").stream()
+        .map(EdtObjectReader.EdtNode::value).toList();
+    assertThat(children).hasSizeGreaterThan(1);
+    for (String name : children) {
+      copySubsystem(source.resolve(roots.getFirst()).resolve("Subsystems"), parent.getParent(), name);
+    }
+    // После смены ветки на диске остался каталог, которого нет в составе родителя.
+    copySubsystem(source, parent.getParent(), roots.get(1));
+
+    var tree = EdtConfigurationLists.subsystems(configuration, model);
+
+    assertThat(tree).hasSize(1);
+    assertThat(tree.getFirst().children()).extracting(SubsystemTreeBuilder.SubsystemNodeDto::name)
+        .containsExactlyElementsOf(children);
+  }
+
+  private static Path copySubsystem(Path source, Path target, String name) throws Exception {
+    Path folder = Files.createDirectories(target.resolve("Subsystems").resolve(name));
+    return Files.copy(source.resolve(name).resolve(name + ".mdo"), folder.resolve(name + ".mdo"));
   }
 
   private static List<String> names(List<SubsystemTreeBuilder.SubsystemNodeDto> nodes) {
