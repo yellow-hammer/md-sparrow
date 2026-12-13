@@ -36,6 +36,7 @@ import org.eclipse.emf.ecore.EEnumLiteral;
 
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
+import io.github.yellowhammer.designerxml.cf.EmptyCfeScaffold;
 import io.github.yellowhammer.designerxml.cf.EmptyCfeScaffold.Purpose;
 
 /**
@@ -53,12 +54,13 @@ public final class EdtExtensionScaffold {
   private static final String GOLDEN = "Extension/Основа.Пустое/";
   private static final String PROTO_NAME = "Пустое";
   private static final String PROTO_BASE = "Основа";
+  private static final String DEFAULT_ROLE = "src/Roles/ОсновнаяРоль/ОсновнаяРоль.mdo";
   private static final List<String> FILES = List.of(
       ".project",
       ".settings/org.eclipse.core.resources.prefs",
       "DT-INF/PROJECT.PMF",
       "src/Configuration/Configuration.mdo",
-      "src/Roles/ОсновнаяРоль/ОсновнаяРоль.mdo");
+      DEFAULT_ROLE);
 
   /** Подпись расширения: язык у неё тот, на котором написана расширяемая конфигурация. */
   private static final Pattern SYNONYM_KEY = Pattern.compile("(<synonym>\\s*<key>)[^<]*(</key>)");
@@ -100,21 +102,30 @@ public final class EdtExtensionScaffold {
     String baseName = projectName(baseProject);
     String label = synonym == null || synonym.isBlank() ? name : synonym.trim();
     String language = ConfigurationLanguage.codeOf(baseConfigurationMdo);
-    String compatibility = compatibilityMode(baseConfigurationMdo);
-    String runtime = runtimeVersion(baseProject);
     String base = Files.readString(baseConfigurationMdo, StandardCharsets.UTF_8);
+    String compatibility = compatibilityMode(base);
+    boolean overrides = compatibility != null
+        && EmptyCfeScaffold.overridesAdoptedProperties("Version" + compatibility.replace('.', '_'));
+    String runtime = runtimeVersion(baseProject);
     String seed = EdtObjectScaffold.seed("extension|" + name, base);
     // Переводы строк - как у расширяемого проекта: расширение лежит рядом с ним,
     // и заимствованные объекты приходят из него
     String eol = base.contains("\r\n") ? "\r\n" : "\n";
 
     for (String file : FILES) {
+      if (!overrides && file.equals(DEFAULT_ROLE)) {
+        continue;
+      }
       String text = EdtObjectScaffold.golden(GOLDEN + file);
       // Имя проекта сложено из имени базового проекта и имени расширения
       text = EdtObjectScaffold.renamed(EdtObjectScaffold.renamed(text, PROTO_BASE, baseName), PROTO_NAME, name);
       if (file.endsWith("PROJECT.PMF") && runtime != null) {
         text = RUNTIME_VERSION.matcher(text).replaceFirst("Runtime-Version: " + Matcher.quoteReplacement(runtime));
       } else if (file.endsWith("Configuration.mdo")) {
+        if (!overrides) {
+          text = text.replaceAll("\\R\\h*<(interfaceCompatibilityMode|defaultRoles|roles)>[^<]*</\\1>", "")
+              .replaceFirst("(<extension [^>]+)>\\s*</extension>", "$1/>");
+        }
         text = configuration(text, name, label, namePrefix, purpose, compatibility, language, model);
       }
       text = EdtObjectScaffold.freshUuids(text, seed);
@@ -166,8 +177,8 @@ public final class EdtExtensionScaffold {
    * Платформа не пускает расширение с режимом выше, чем у конфигурации,
    * поэтому берётся её {@code compatibilityMode}; без него остаётся эталонный.
    */
-  private static String compatibilityMode(Path configurationMdo) throws IOException {
-    Matcher matcher = COMPATIBILITY.matcher(Files.readString(configurationMdo, StandardCharsets.UTF_8));
+  private static String compatibilityMode(String configurationMdo) {
+    Matcher matcher = COMPATIBILITY.matcher(configurationMdo);
     return matcher.find() && !matcher.group(1).isBlank() ? matcher.group(1).trim() : null;
   }
 
