@@ -89,13 +89,13 @@ public final class EdtSubsystemCommandInterface {
     for (EdtNode fragment : section(root, "commandsPlacement", "placementFragments")) {
       String group = fragment.property("group");
       for (EdtNode command : fragment.list("commands")) {
-        dto.placement.add(new SubsystemCommandInterfaceFile.CommandEntry(command.value(), "", group));
+        dto.placement.add(new SubsystemCommandInterfaceFile.CommandEntry(command.value(), group));
       }
     }
     for (EdtNode fragment : section(root, "commandsOrder", "orderFragments")) {
       String group = fragment.property("group");
       for (EdtNode command : fragment.list("commands")) {
-        dto.order.add(new SubsystemCommandInterfaceFile.CommandEntry(command.value(), "", group));
+        dto.order.add(new SubsystemCommandInterfaceFile.CommandEntry(command.value(), group));
       }
     }
     for (EdtNode order : root.list("subsystemsOrder")) {
@@ -200,7 +200,7 @@ public final class EdtSubsystemCommandInterface {
     String group = null;
     boolean open = false;
     for (SubsystemCommandInterfaceFile.CommandEntry entry : entries) {
-      String entryGroup = entry.place == null ? "" : entry.place;
+      String entryGroup = entry.value == null ? "" : entry.value;
       if (!open || !entryGroup.equals(group)) {
         if (open) {
           xml.append(INDENT).append(INDENT).append("</").append(fragment).append(">").append(eol);
