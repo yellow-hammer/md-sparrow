@@ -175,6 +175,32 @@ class EdtEmptyProjectCliTest {
   }
 
   @Test
+  void командыСоставаПодсистемыДоступныБезФайлаИнтерфейса() throws IOException {
+    Path source = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Subsystems",
+        "_ДемоАнкетирование", "_ДемоАнкетирование.mdo");
+    Path mdo = Files.copy(source, workDir.resolve(source.getFileName()));
+    Path xml = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "Subsystems",
+        source.getParent().getFileName() + ".xml");
+    String op = "cf-md-subsystem-command-interface-get";
+
+    JsonArray expected = readJson(Map.of("op", op, "objectXml", xml.toString(), "schemaVersion", "V2_20"))
+        .getAsJsonObject().getAsJsonArray("contentCommands");
+    JsonObject actual = readJson(Map.of("op", op, "objectXml", mdo.toString())).getAsJsonObject();
+
+    assertThat(actual.getAsJsonArray("visibility")).isEmpty();
+    assertThat(actual.getAsJsonArray("contentCommands")).isNotEmpty().containsExactlyInAnyOrderElementsOf(expected);
+  }
+
+  @Test
+  void уИнтерфейсаКонфигурацииНетКомандСоставаПодсистемы() throws IOException {
+    Path xml = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "Configuration.xml");
+    JsonObject actual = readJson(Map.of("op", "cf-md-subsystem-command-interface-get",
+        "objectXml", xml.toString(), "schemaVersion", "V2_20")).getAsJsonObject();
+
+    assertThat(actual.getAsJsonArray("contentCommands")).isEmpty();
+  }
+
+  @Test
   void командаСоздаётПроектСоСвойствамиКонфигурации() throws Exception {
     Path project = workDir.resolve("Каталог");
 
