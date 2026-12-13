@@ -1,9 +1,3 @@
----
-description: Создание объектов метаданных cf — из golden-эталонов, без копирования соседних файлов
-globs: "src/main/java/io/github/yellowhammer/designerxml/cf/**/*.java"
-alwaysApply: false
----
-
 # Создание объектов метаданных в `designerxml.cf`
 
 Новые объекты создаются параметризацией **golden-эталона** нужной версии формата, а не «из головы» по XSD
