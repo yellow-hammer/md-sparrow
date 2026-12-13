@@ -177,16 +177,12 @@ public final class EmptyCfeScaffold {
    * Может ли расширение в этом режиме совместимости переопределять свойства заимствованных
    * объектов, в том числе самой конфигурации.
    *
-   * <p>В режиме 8.3.13 и ниже платформа такое расширение не принимает («Переопределение свойств
-   * заимствованных объектов в расширениях недопустимо в режиме совместимости 8.3.13 и ниже»).
-   * {@code DontUse} платформа читает как 8.3.8: после загрузки выгружает {@code Version8_3_8} и
-   * отвергает расширение с ролями (ibcmd 8.3.23, 8.3.24, 8.5.1, {@code config check --extension}),
-   * а без ролей принимает, как и сама создаёт расширение к конфигурации в этом режиме.
+   * <p>Платформа трактует {@code DontUse} как 8.3.8, где переопределения запрещены.
    *
    * @param compatibilityMode значение {@code ConfigurationExtensionCompatibilityMode}, например {@code Version8_3_12}
    * @return {@code false} для режима 8.3.13 и ниже и для {@code DontUse}
    */
-  static boolean overridesAdoptedProperties(String compatibilityMode) {
+  public static boolean overridesAdoptedProperties(String compatibilityMode) {
     return CompatibilityModes.compare(compatibilityMode, LAST_MODE_WITHOUT_OVERRIDES).orElse(-1) > 0;
   }
 

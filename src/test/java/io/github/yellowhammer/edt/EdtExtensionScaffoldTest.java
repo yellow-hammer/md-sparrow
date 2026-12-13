@@ -100,6 +100,7 @@ class EdtExtensionScaffoldTest {
     }
 
     Path written = fixture.resolve("Основа.Надстройка");
+    assertThat(extension.resolve("src/Roles")).doesNotExist();
     try (Stream<Path> files = Files.walk(written)) {
       for (Path expected : files.filter(Files::isRegularFile).toList()) {
         String relative = written.relativize(expected).toString();
