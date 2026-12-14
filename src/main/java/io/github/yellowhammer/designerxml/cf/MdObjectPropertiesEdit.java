@@ -218,6 +218,7 @@ public final class MdObjectPropertiesEdit {
     rejectStaleNamedChildren(baseline, dto);
     rejectOwnFileNodeEdits(baseline, dto);
     checkStemMatches(objectXml, dto.internalName);
+    MdObjectPropertyChecks.check(objectXml, baseline, dto);
     String xml = Files.readString(objectXml, StandardCharsets.UTF_8);
     String container = MdObjectPropertiesGranularPatch.containerLocalForKind(dto.kind);
     if (!container.isEmpty()) {
