@@ -33,9 +33,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+
+import org.codehaus.stax2.XMLStreamReader2;
 import org.eclipse.emf.ecore.EEnum;
 import org.eclipse.emf.ecore.EEnumLiteral;
 import org.eclipse.emf.ecore.EPackage;
@@ -59,6 +65,7 @@ public final class EdtSupportRules {
   public static final String RULES_FILE = "Configuration.distr";
 
   private static final String DISTRIBUTION_NAMESPACE = "http://g5.1c.ru/v8/dt/distribution/model";
+  private static final String BINARY_RULES_FILE = "ParentConfigurations.bin";
   private static final String MODE_ENUM = "UserSupportMode";
   private static final String FILE_STATE_ENUM = "ConfigurationFileState";
   /** Состояние файла поставки у конфигурации на полной поддержке: изменение не включено. */
@@ -67,11 +74,10 @@ public final class EdtSupportRules {
   private static final String FORMS = "Forms";
   private static final String TEMPLATES = "Templates";
 
-  private static final Pattern ITEM = Pattern.compile("<items\\b[^>]*\\buserId=\"([0-9a-fA-F-]+)\"[^>]*\\buserMode=\"([A-Za-z]+)\"");
-  private static final Pattern INFO = Pattern.compile("<parentConfigurationInfos\\b[^>]*>");
-  private static final Pattern ROOT = Pattern.compile("<distributionSupport:DistributionSupport\\b[^>]*>");
   private static final Pattern ROOT_UUID = Pattern.compile("<mdclass:[A-Za-z]+\\b[^>]*\\buuid=\"([0-9a-fA-F-]+)\"");
-  private static final Pattern ATTRIBUTE = Pattern.compile("\\b(\\w+)=\"([^\"]*)\"");
+
+  /** Только внутри уже разобранного открывающего тега, чтобы заменить значение между его кавычками. */
+  private static final Pattern ATTRIBUTE = Pattern.compile("\\s([^\\s=]+)\\s*=\\s*(['\"])(.*?)\\2", Pattern.DOTALL);
 
   /** Операции правки по виду узла: ключ элемента складывается из них, как у выгрузки. */
   private static final Map<String, String> ELEMENT_OP_BY_NODE = Map.of(
@@ -129,7 +135,12 @@ public final class EdtSupportRules {
   /** Файл поставки проекта, которому принадлежит файл. */
   public static Path rulesFile(Path anyFile) {
     Path root = sourceRoot(anyFile);
-    return root == null ? null : root.resolve(CONFIGURATION_DIR).resolve(RULES_FILE);
+    if (root == null) {
+      return null;
+    }
+    Path xml = root.resolve(CONFIGURATION_DIR).resolve(RULES_FILE);
+    Path binary = xml.resolveSibling(BINARY_RULES_FILE);
+    return !Files.isRegularFile(xml) && Files.isRegularFile(binary) ? binary : xml;
   }
 
   /** Есть ли у проекта файл поставки. */
@@ -152,26 +163,77 @@ public final class EdtSupportRules {
       return rules;
     }
     byte[] bytes = Files.readAllBytes(file);
-    String xml = new String(bytes, StandardCharsets.UTF_8);
     rules.generationId = generationOf(bytes);
-    Matcher info = INFO.matcher(xml);
-    if (info.find()) {
-      Map<String, String> attributes = attributes(info.group());
-      rules.vendor = attributes.getOrDefault("providerName", "");
-      rules.version = attributes.getOrDefault("configRelease", "");
-      rules.name = attributes.getOrDefault("configName", "");
-    }
-    Matcher item = ITEM.matcher(xml);
-    while (item.find()) {
-      Integer mode = modes().get(item.group(2));
-      if (mode != null) {
-        rules.modeByUuid.put(item.group(1).toLowerCase(Locale.ROOT), mode);
+    if (file.endsWith(BINARY_RULES_FILE)) {
+      SupportRules.Rules binary = SupportRules.parse(bytes);
+      if (binary.unreadable) {
+        throw new IOException("Не удалось прочитать правила поддержки в " + file);
       }
+      rules.vendor = binary.vendor;
+      rules.version = binary.version;
+      rules.name = binary.name;
+      rules.editingEnabled = binary.editingEnabled();
+      binary.modeByUuid.forEach((uuid, mode) -> rules.modeByUuid.put(uuid,
+          "locked".equals(binary.effectiveState(uuid)) ? SupportRules.MODE_NOT_EDITABLE : mode));
+      return rules;
     }
-    Matcher root = ROOT.matcher(xml);
-    String fileState = root.find() ? attributes(root.group()).getOrDefault("fileState", "") : "";
-    rules.editingEnabled = !distributive(fileState);
+    var distribution = distribution(new String(bytes, StandardCharsets.UTF_8));
+    rules.vendor = distribution.vendor();
+    rules.version = distribution.version();
+    rules.name = distribution.name();
+    rules.editingEnabled = !distributive(distribution.fileState());
+    var modes = modes();
+    for (var item : distribution.items()) {
+      // EDT может не записывать нулевой литерал UserSupportMode (изменение запрещено).
+      int mode = modes.getOrDefault(item.mode(), SupportRules.MODE_NOT_EDITABLE);
+      rules.modeByUuid.put(item.id().toLowerCase(Locale.ROOT), mode);
+    }
     return rules;
+  }
+
+  private record Item(String id, String mode, int start, int end) {
+  }
+
+  private record Distribution(String vendor, String version, String name, String fileState, List<Item> items) {
+  }
+
+  private static Distribution distribution(String xml) throws IOException {
+    int bom = xml.startsWith("\uFEFF") ? 1 : 0;
+    try {
+      var reader = (XMLStreamReader2) EdtObjectRegions.reader(xml.substring(bom));
+      try {
+        reader.nextTag();
+        String state = reader.getAttributeValue("", "fileState");
+        String vendor = null;
+        String version = "";
+        String name = "";
+        List<Item> items = new ArrayList<>();
+        while (reader.hasNext()) {
+          if (reader.next() != XMLStreamConstants.START_ELEMENT) {
+            continue;
+          }
+          if ("parentConfigurationInfos".equals(reader.getLocalName()) && vendor == null) {
+            vendor = Objects.toString(reader.getAttributeValue("", "providerName"), "");
+            version = Objects.toString(reader.getAttributeValue("", "configRelease"), "");
+            name = Objects.toString(reader.getAttributeValue("", "configName"), "");
+          } else if ("items".equals(reader.getLocalName())) {
+            String id = reader.getAttributeValue("", "userId");
+            String used = reader.getAttributeValue("", "used");
+            if (id != null && !"false".equals(used) && !"0".equals(used)) {
+              var location = reader.getLocationInfo();
+              items.add(new Item(id, reader.getAttributeValue("", "userMode"),
+                  Math.toIntExact(location.getStartingCharOffset()) + bom,
+                  Math.toIntExact(location.getEndingCharOffset()) + bom));
+            }
+          }
+        }
+        return new Distribution(Objects.toString(vendor, ""), version, name, state, items);
+      } finally {
+        reader.close();
+      }
+    } catch (XMLStreamException e) {
+      throw new IOException("Не удалось прочитать правила поддержки в " + RULES_FILE, e);
+    }
   }
 
   /** Состояние «Distributive» по литералу схемы: конфигурация на полной поддержке. */
@@ -322,6 +384,9 @@ public final class EdtSupportRules {
   /** Снимает конфигурацию с поддержки: файл поставки удаляется. */
   public static void removeSupport(Path anyFile, String expectedGeneration) throws IOException {
     Path rulesFile = requireRulesFile(anyFile);
+    if (Files.isRegularFile(rulesFile.resolveSibling(BINARY_RULES_FILE))) {
+      throw new IllegalStateException("Рядом с файлом поставки есть двоичные правила. Снимите поддержку в 1С:EDT.");
+    }
     ensureSameGeneration(rulesFile, expectedGeneration);
     Files.delete(rulesFile);
   }
@@ -365,19 +430,29 @@ public final class EdtSupportRules {
     ensureSameGeneration(rulesFile, expectedGeneration);
     String xml = Files.readString(rulesFile, StandardCharsets.UTF_8);
     StringBuilder out = new StringBuilder();
-    Matcher item = ITEM.matcher(xml);
-    int changed = 0;
+    var targets = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    targets.addAll(uuids);
     int last = 0;
-    while (item.find()) {
-      boolean wanted = uuids.stream().anyMatch(uuid -> uuid.equalsIgnoreCase(item.group(1)));
-      if (!wanted) {
+    for (var item : distribution(xml).items()) {
+      if (!targets.contains(item.id())) {
         continue;
       }
-      out.append(xml, last, item.start(2)).append(literal);
-      last = item.end(2);
-      changed++;
+      if (item.mode() == null) {
+        int insert = item.end() - (xml.charAt(item.end() - 2) == '/' ? 2 : 1);
+        out.append(xml, last, insert).append(" userMode=\"").append(literal).append('"');
+        last = insert;
+        continue;
+      }
+      Matcher attribute = ATTRIBUTE.matcher(xml).region(item.start(), item.end());
+      while (attribute.find()) {
+        if ("userMode".equals(attribute.group(1))) {
+          out.append(xml, last, attribute.start(3)).append(literal);
+          last = attribute.end(3);
+          break;
+        }
+      }
     }
-    if (changed == 0) {
+    if (last == 0) {
       throw new IllegalArgumentException("Объекта нет в поставке: правило поддержки не найдено.");
     }
     out.append(xml, last, xml.length());
@@ -398,6 +473,9 @@ public final class EdtSupportRules {
     Path rulesFile = rulesFile(file);
     if (rulesFile == null || !Files.isRegularFile(rulesFile)) {
       throw new IllegalArgumentException("Конфигурация не на поддержке: файла поставки нет.");
+    }
+    if (rulesFile.endsWith(BINARY_RULES_FILE)) {
+      throw new IllegalStateException("Изменять двоичные правила поддержки проекта нужно в 1С:EDT.");
     }
     return rulesFile;
   }
@@ -479,15 +557,6 @@ public final class EdtSupportRules {
 
   private static String relative(Path root, Path file) {
     return root.relativize(file.toAbsolutePath().normalize()).toString().replace('\\', '/');
-  }
-
-  private static Map<String, String> attributes(String tag) {
-    Map<String, String> out = new HashMap<>();
-    Matcher matcher = ATTRIBUTE.matcher(tag);
-    while (matcher.find()) {
-      out.put(matcher.group(1), matcher.group(2).replace("&quot;", "\"").replace("&amp;", "&"));
-    }
-    return out;
   }
 
   /** Поколение файла: по нему вызывающий узнаёт, что правила менялись у него за спиной. */

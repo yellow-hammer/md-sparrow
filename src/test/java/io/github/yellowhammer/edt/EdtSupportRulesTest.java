@@ -28,6 +28,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import io.github.yellowhammer.designerxml.cf.SupportRules;
 
 /**
@@ -109,6 +112,71 @@ class EdtSupportRulesTest {
 
     SupportRules.setEnforced(false);
     EdtSupportRules.ensureEditable(document);
+  }
+
+  @Test
+  void режимПоУмолчаниюЗапрещаетПравкуИМеняетсяНаЯвный() throws Exception {
+    Path source = project().resolve("src");
+    Path document = source.resolve("Documents/Заказ/Заказ.mdo");
+    Path file = source.resolve("Configuration/Configuration.distr");
+    Files.copy(fixture.resolveSibling("defaults.distr"), file, StandardCopyOption.REPLACE_EXISTING);
+
+    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(document)).isInstanceOf(IllegalStateException.class);
+    assertThat(EdtSupportRules.objectState(source.resolve("Catalogs/Товары/Товары.mdo"))).isNull();
+    Path module = source.resolve("CommonModules/ОбщийМодуль/ОбщийМодуль.mdo");
+    assertThat(EdtSupportRules.objectState(module)).isEqualTo("editable");
+
+    EdtSupportRules.setModeForFile(document, SupportRules.MODE_EDITABLE, false, null);
+    EdtSupportRules.setModeForFile(module, SupportRules.MODE_NOT_EDITABLE, false, null);
+    assertThat(EdtSupportRules.objectState(document)).isEqualTo("editable");
+    assertThat(EdtSupportRules.objectState(module)).isEqualTo("locked");
+  }
+
+  @Test
+  void изменениеРежимаСохраняетРазметкуАтрибутов() throws Exception {
+    Path source = project().resolve("src");
+    Path document = source.resolve("Documents/Заказ/Заказ.mdo");
+    Path file = source.resolve("Configuration/Configuration.distr");
+    String original = Files.readString(file).replace("userId=", "userId = ");
+    for (String quote : List.of("'", "\"")) {
+      String attribute = "userMode = " + quote + "ChangesNotAllowed" + quote;
+      String xml = original.replace("userMode=\"ChangesNotAllowed\"",
+          "old-userMode='a > b' " + attribute);
+      Files.writeString(file, xml);
+      assertThat(EdtSupportRules.objectState(document)).isEqualTo("locked");
+      EdtSupportRules.setModeForFile(document, SupportRules.MODE_EDITABLE, false, null);
+      assertThat(Files.readString(file)).isEqualTo(xml.replace("ChangesNotAllowed", "ChangesAllowed"));
+      assertThat(EdtSupportRules.objectState(document)).isEqualTo("editable");
+    }
+  }
+
+  @Test
+  void двоичныеПравилаСтарогоПроектаУчитываютсяТолькоДляЧтения() throws Exception {
+    Path dir = Files.createDirectories(workDir.resolve("src/Configuration"));
+    Path edt = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Configuration");
+    Path configuration = Files.copy(edt.resolve("Configuration.mdo"), dir.resolve("Configuration.mdo"));
+    Path binary = Files.copy(Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Ext/ParentConfigurations.bin"),
+        dir.resolve("ParentConfigurations.bin"));
+    byte[] original = Files.readAllBytes(binary);
+
+    assertThat(EdtSupportRules.objectState(configuration)).isEqualTo("locked");
+    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(configuration)).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> EdtSupportRules.setModeForFile(configuration, SupportRules.MODE_EDITABLE, false, null))
+        .isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> EdtSupportRules.removeSupport(configuration, null)).isInstanceOf(IllegalStateException.class);
+    assertThat(Files.readAllBytes(binary)).isEqualTo(original);
+
+    Files.write(binary, Arrays.copyOf(original, original.length / 2));
+    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(configuration)).isInstanceOf(IOException.class);
+    Files.write(binary, original);
+
+    Path source = fixture.resolve("src/Configuration/Configuration.distr");
+    Path xml = Files.copy(source, dir.resolve("Configuration.distr"));
+    assertThat(EdtSupportRules.read(configuration).editingEnabled).isTrue();
+    assertThatThrownBy(() -> EdtSupportRules.removeSupport(configuration, null))
+        .isInstanceOf(IllegalStateException.class).hasMessageContaining("1С:EDT");
+    assertThat(xml).hasSameBinaryContentAs(source);
+    assertThat(Files.readAllBytes(binary)).isEqualTo(original);
   }
 
   @Test
