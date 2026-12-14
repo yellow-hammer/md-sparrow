@@ -30,6 +30,7 @@ import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
@@ -61,6 +62,37 @@ class CfeBorrowTest {
     new BorrowedKind("XDTOPackages", "ПакетXDTO1.xml", "XDTOPackage"),
     new BorrowedKind("DefinedTypes", "ОпределяемыйТип1.xml", "DefinedType"),
     new BorrowedKind("Roles", "Роль1.xml", "Role"));
+
+  @ParameterizedTest
+  @CsvSource({"V2_20,V2_21", "V2_21,V2_22", "V2_22,V2_20"})
+  void заимствованныйОбъектПолучаетФорматРасширения(SchemaVersion source, SchemaVersion target) throws Exception {
+    Path cfe = SamplesSubmodulePaths.copy(
+      SamplesSubmodulePaths.snapshot(target, GoldenSnapshots.CFE), tempDir.resolve("cfe"));
+    Path object = SamplesSubmodulePaths.bareObjects(source).resolve("Catalogs/Справочник1.xml");
+
+    Path created = CfeBorrow.borrowObject(object, cfe.resolve(CfLayout.CONFIGURATION_XML), source);
+
+    assertThat(MetaDataObjectHeadReader.readMetaDataObjectVersion(created))
+      .isEqualTo(target.metadataObjectVersionAttribute());
+    assertThat(Files.readString(created).contains("<ExtendedConfigurationObject>"))
+      .isEqualTo(target.compareTo(SchemaVersion.V2_22) >= 0);
+    assertThat(CfDumpValidation.validate(cfe)).isEmpty();
+  }
+
+  @Test
+  void неизвестныйФорматуВидНеМеняетРасширение() throws Exception {
+    Path cfe = SamplesSubmodulePaths.copy(
+      SamplesSubmodulePaths.snapshot(SchemaVersion.V2_10, GoldenSnapshots.CFE), tempDir.resolve("cfe"));
+    Path configuration = cfe.resolve(CfLayout.CONFIGURATION_XML);
+    String before = Files.readString(configuration);
+    Path object = SamplesSubmodulePaths.bareObjects(SchemaVersion.V2_22).resolve("Bots/Бот1.xml");
+
+    assertThatThrownBy(() -> CfeBorrow.borrowObject(object, configuration, SchemaVersion.V2_22))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Bot").hasMessageContaining("2.10");
+
+    assertThat(Files.readString(configuration)).isEqualTo(before);
+    assertThat(cfe.resolve("Bots")).doesNotExist();
+  }
 
   @Test
   void borrowsCatalogIntoExtension() throws Exception {

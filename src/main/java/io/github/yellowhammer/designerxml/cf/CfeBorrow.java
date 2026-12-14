@@ -40,8 +40,8 @@ import java.util.regex.Pattern;
  * Заимствование объекта конфигурации в расширение.
  *
  * <p>Платформа связывает заимствованный объект с оригиналом по имени, а все
- * идентификаторы у него свои: шапка и список порождаемых типов берутся из
- * оригинала, идентификаторы заменяются детерминированными новыми, к типам
+ * идентификаторы у него свои: шапка берётся из расширения, список порождаемых типов -
+ * из оригинала. Идентификаторы заменяются детерминированными новыми, к типам
  * добавляются состояния, которые платформа ставит при заимствовании, а без них
  * {@code InternalInfo} пишется пустым. Свойства сводятся к принадлежности, имени,
  * комментарию и свойствам, которые платформа пишет у заимствованного объекта
@@ -137,9 +137,10 @@ public final class CfeBorrow {
    *
    * @param objectXml XML объекта основной конфигурации
    * @param extensionConfigurationXml Configuration.xml расширения
+   * @param sourceVersion формат основной конфигурации
    * @return путь к созданному XML заимствованного объекта
    */
-  public static Path borrowObject(Path objectXml, Path extensionConfigurationXml, SchemaVersion version)
+  public static Path borrowObject(Path objectXml, Path extensionConfigurationXml, SchemaVersion sourceVersion)
     throws IOException, JAXBException {
     String original = Files.readString(objectXml, StandardCharsets.UTF_8);
     Matcher root = ROOT_NODE.matcher(original);
@@ -156,10 +157,15 @@ public final class CfeBorrow {
       throw new IllegalArgumentException("Объект уже заимствован: " + name);
     }
 
-    String adopted = buildAdoptedXml(original, containerLocal, root.group(2), name, version);
+    SchemaVersion version = SchemaVersion.valueOf(MetaDataObjectHeadReader.readFileSchemaFlag(extensionConfigurationXml));
+    if (version != sourceVersion && !FormatProjection.hasObjectKind(containerLocal, version)) {
+      throw new IllegalArgumentException("В формате расширения " + version.metadataObjectVersionAttribute()
+        + " нет вида " + containerLocal + ".");
+    }
+    String configuration = Files.readString(extensionConfigurationXml, StandardCharsets.UTF_8);
+    String adopted = buildAdoptedXml(original, configuration, containerLocal, root.group(2), name, version);
     MdObjectStructureRead.read(adopted.getBytes(StandardCharsets.UTF_8), version);
 
-    String configuration = Files.readString(extensionConfigurationXml, StandardCharsets.UTF_8);
     String updated = insertChildEntry(configuration, containerLocal, name);
     io.github.yellowhammer.designerxml.DesignerXml.unmarshal(
       version, new java.io.ByteArrayInputStream(updated.getBytes(StandardCharsets.UTF_8)));
@@ -179,11 +185,13 @@ public final class CfeBorrow {
   }
 
   private static String buildAdoptedXml(
-    String original, String containerLocal, String originalUuid, String name, SchemaVersion version) {
-    String eol = original.contains("\r\n") ? "\r\n" : "\n";
-    int rootStart = original.indexOf("<" + containerLocal + " uuid=");
-    String header = original.substring(0, rootStart);
-
+    String original, String configuration, String containerLocal, String originalUuid, String name, SchemaVersion version) {
+    Matcher root = ROOT_NODE.matcher(configuration);
+    if (!root.find() || !"Configuration".equals(root.group(1))) {
+      throw new IllegalArgumentException("Не найдено описание конфигурации расширения.");
+    }
+    String header = configuration.substring(0, root.start());
+    String eol = header.contains("\r\n") ? "\r\n" : "\n";
     StringBuilder out = new StringBuilder(header);
     out.append('<').append(containerLocal).append(" uuid=\"")
       .append(seededUuid("borrow|" + containerLocal + '|' + name + "|root")).append("\">").append(eol);
