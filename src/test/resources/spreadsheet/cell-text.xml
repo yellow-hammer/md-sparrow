@@ -6,14 +6,22 @@
 			<c>
 				<c>
 					<f>1</f>
-					<tl><v8:item><v8:lang>ru</v8:lang><v8:content>Было</v8:content></v8:item></tl>
+					<tl>
+						<v8:item><v8:lang>de</v8:lang><v8:content>Vorher</v8:content></v8:item>
+						<v8:item><v8:lang><![CDATA[ru]]></v8:lang><v8:content><![CDATA[Было <c>]]></v8:content></v8:item>
+					</tl>
 				</c>
 			</c>
 			<c>
 				<i>3</i>
 				<c>
 					<f>2</f>
-					<parameter>Имя</parameter>
+					<parameter/>
+				</c>
+			</c>
+			<c>
+				<c>
+					<tl><v8:item><v8:lang>de</v8:lang><v8:content /></v8:item></tl>
 				</c>
 			</c>
 		</row>

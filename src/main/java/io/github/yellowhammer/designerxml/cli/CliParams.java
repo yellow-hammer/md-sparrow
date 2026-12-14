@@ -50,7 +50,7 @@ final class CliParams {
   static final String BATCH = "batch";
 
   /** Поля пакета: их задают у пакета целиком, а не у его операций. */
-  private static final java.util.List<String> BATCH_FIELDS = java.util.List.of("dryRun", "ignoreSupport", "operations");
+  private static final java.util.List<String> BATCH_FIELDS = java.util.List.of("dryRun", "ignoreSupport", "operations", "expectedSha256");
 
   /** Операция; совпадает с именем соответствующей одиночной подкоманды. */
   String op;
@@ -58,6 +58,7 @@ final class CliParams {
   java.util.List<JsonObject> operations;
   String configurationXml;
   String objectXml;
+  String expectedSha256;
   /** Файл содержимого формы: {@code Forms/<Имя>/Ext/Form.xml}. */
   String formXml;
   String artifactsRoot;

@@ -164,10 +164,13 @@ final class ApplyMutationCmd implements Callable<Integer> {
       System.err.println("не удалось прочитать файл параметров: " + e.getMessage());
       return 2;
     }
-    if (CliParams.BATCH.equals(p.op)) {
-      return batch(session, p);
-    }
     try {
+      if (p.expectedSha256 != null) {
+        session.requireVersion(p.reqPath(p.objectXml, "objectXml"), p.expectedSha256);
+      }
+      if (CliParams.BATCH.equals(p.op)) {
+        return batch(session, p);
+      }
       String answer = dispatch(p);
       if (p.dryRun) {
         session.verify();

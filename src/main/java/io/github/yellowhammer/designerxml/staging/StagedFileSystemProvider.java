@@ -201,6 +201,14 @@ final class StagedFileSystemProvider extends FileSystemProvider {
     return bytes;
   }
 
+  void requireVersion(Path path, String expectedSha256) throws IOException {
+    Path key = key(path);
+    bytes(key);
+    if (!expectedSha256.equals(observed.get(key).digest)) {
+      throw new StaleInputException(key);
+    }
+  }
+
   private void requireDirectory(Path key) throws IOException {
     if (key != null && kind(key) != Kind.DIRECTORY) {
       throw new NoSuchFileException(key.toString());
