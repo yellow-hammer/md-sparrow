@@ -25,6 +25,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.cf.CfLayout;
 import io.github.yellowhammer.designerxml.cf.ChildChoiceProperties;
 import io.github.yellowhammer.designerxml.cf.ObjectPropertyInheritance;
 import io.github.yellowhammer.designerxml.cf.EnumValueLabels;
@@ -97,6 +98,7 @@ import io.github.yellowhammer.designerxml.cf.ProjectSourceDirs;
 import io.github.yellowhammer.designerxml.cf.StandardCommandLabels;
 import io.github.yellowhammer.designerxml.cf.SubsystemTreeBuilder;
 import io.github.yellowhammer.onescript.OneScriptLibrary;
+import jakarta.xml.bind.JAXBException;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParentCommand;
@@ -280,6 +282,12 @@ final class ReadJsonCmd implements Callable<Integer> {
     }
   }
 
+  private static MdObjectPropertiesDto readObject(Path file, CliParams p) throws IOException, JAXBException {
+    return EdtLayout.isObjectFile(file)
+      ? EdtObjectProperties.readDto(file, EdtModel.bundled())
+      : MdObjectPropertiesEdit.readDto(file, p.version());
+  }
+
   private static String dispatch(CliParams p) throws Exception {
     // Правила поддержки учитываются, пока вызывающая программа не сказала иначе
     SupportRules.setEnforced(!p.ignoreSupport);
@@ -315,11 +323,7 @@ final class ReadJsonCmd implements Callable<Integer> {
         return gson.toJson(ChildContentFile.templateKind(p.reqPath(p.objectXml, "objectXml")));
       }
       case "cf-md-object-get": {
-        java.nio.file.Path objectFile = p.reqPath(p.objectXml, "objectXml");
-        // Формат виден по файлу: у проекта EDT свой объект и своя версия схем
-        MdObjectPropertiesDto dto = EdtLayout.isObjectFile(objectFile)
-          ? EdtObjectProperties.readDto(objectFile, EdtModel.bundled())
-          : MdObjectPropertiesEdit.readDto(objectFile, p.version());
+        MdObjectPropertiesDto dto = readObject(p.reqPath(p.objectXml, "objectXml"), p);
         if (AdoptedStates.ADOPTED.equals(dto.objectBelonging)) {
           EdtExtensionFeatures.apply(dto, EdtModel.bundled());
         }
@@ -507,12 +511,10 @@ final class ReadJsonCmd implements Callable<Integer> {
             ? EdtSubsystemCommandInterface.read(subsystemXml)
             : SubsystemCommandInterfaceFile.read(subsystemXml));
         // Стандартные команды состава видны и без файла настроек, как в конфигураторе
-        try {
-          MdObjectPropertiesDto subsystem = MdObjectPropertiesEdit.readDto(subsystemXml, p.version());
-          model.put("contentCommands", SubsystemCommandInterfaceFile.contentCommands(subsystem.contentRefs));
-        } catch (RuntimeException e) {
-          model.put("contentCommands", java.util.List.of());
-        }
+        boolean configuration = subsystemXml.endsWith(CfLayout.CONFIGURATION_XML)
+            || subsystemXml.endsWith(EdtLayout.CONFIGURATION_MDO);
+        model.put("contentCommands", configuration ? java.util.List.of()
+            : SubsystemCommandInterfaceFile.contentCommands(readObject(subsystemXml, p).contentRefs));
         return gson.toJson(model);
       }
       case "cf-object-composition-get": {
