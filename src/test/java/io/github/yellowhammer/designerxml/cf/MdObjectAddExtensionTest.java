@@ -80,7 +80,14 @@ class MdObjectAddExtensionTest {
             + indent + "\t<" + tag + ">" + name + "</" + tag + ">" + eol
             + indent + "</ChildObjects>"));
       DesignerXml.read(configuration, version);
-      softly.assertThat(CfDumpValidation.validate(cfe)).as("находки validate-dump: %s", type).isEmpty();
+      List<String> expected = switch (type) {
+        case DOCUMENT_JOURNAL -> List.of(CfDumpValidation.KIND_EMPTY_JOURNAL);
+        case INFORMATION_REGISTER -> List.of(CfDumpValidation.KIND_EMPTY_REGISTER);
+        case ACCUMULATION_REGISTER -> List.of(CfDumpValidation.KIND_MISSING_RESOURCE);
+        default -> List.of();
+      };
+      softly.assertThat(CfDumpValidation.validate(cfe)).as("находки validate-dump: %s", type)
+        .extracting(CfDumpFinding::kind).containsExactlyElementsOf(expected);
     }
     softly.assertAll();
   }
@@ -151,7 +158,10 @@ class MdObjectAddExtensionTest {
     assertThat(lines).as("строк в составе").hasSize(1 + 2 * kinds.size());
     assertThat(lines).as("отступ строк состава")
       .allSatisfy(line -> assertThat(line).startsWith(indent + "<"));
-    assertThat(CfDumpValidation.validate(cfe)).as("находки validate-dump").isEmpty();
+    assertThat(CfDumpValidation.validate(cfe)).extracting(CfDumpFinding::kind)
+      .containsExactlyInAnyOrder(CfDumpValidation.KIND_EMPTY_JOURNAL, CfDumpValidation.KIND_EMPTY_JOURNAL,
+        CfDumpValidation.KIND_EMPTY_REGISTER, CfDumpValidation.KIND_EMPTY_REGISTER,
+        CfDumpValidation.KIND_MISSING_RESOURCE, CfDumpValidation.KIND_MISSING_RESOURCE);
   }
 
   /** Строки между {@code <ChildObjects>} и {@code </ChildObjects>} как есть, с отступами и пустыми. */

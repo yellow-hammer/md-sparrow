@@ -94,6 +94,7 @@ class MdObjectChildMutationsOnNewObjectsTest {
     // Регистры тоже создаются: каждый вид узла добавлен хотя бы одному объекту
     assertThat(covered).containsExactlyInAnyOrder(ChildNodeOp.values());
     assertThat(tabularAttributeCovered).isTrue();
-    assertThat(CfDumpValidation.validate(cf)).isEmpty();
+    assertThat(CfDumpValidation.validate(cf)).extracting(CfDumpFinding::kind)
+      .containsExactlyInAnyOrder(CfDumpValidation.KIND_EMPTY_JOURNAL, CfDumpValidation.KIND_MISSING_RECORDER);
   }
 }
