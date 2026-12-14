@@ -86,6 +86,27 @@ public final class EdtObjectStructure {
     dto.childSynonyms = childSynonyms(node, model);
 
     fillLists(dto, node);
+    if ("ExternalDataSource".equals(node.kind())) {
+      // В источнике записаны ссылки на таблицы, сами таблицы лежат в отдельных файлах.
+      String prefix = "ExternalDataSource." + node.name() + ".Table.";
+      dto.tables = node.list("tables").stream().map(EdtNode::value)
+          .filter(ref -> ref.startsWith(prefix)).map(ref -> ref.substring(prefix.length())).toList();
+    } else if ("Table".equals(node.kind())) {
+      String dataSource = node.property("parentDataSource");
+      Path directory = objectMdo.toAbsolutePath().getParent();
+      Path tables = directory.getParent();
+      if (tables != null && tables.endsWith("Tables")) {
+        Path owner = tables.getParent();
+        var source = read(owner.resolve(owner.getFileName() + ".mdo"), model);
+        if (!directory.getFileName().toString().equals(node.name())
+            || !objectMdo.getFileName().toString().equals(node.name() + ".mdo")
+            || !source.tables.contains(node.name())) {
+          throw new IllegalArgumentException("Неизвестная таблица внешнего источника: " + objectMdo);
+        }
+        dataSource = "ExternalDataSource." + source.internalName;
+      }
+      dto.setTableFields(dataSource, nodes(node.list("tableFields"), model));
+    }
     fillTemplates(dto, node, objectMdo, model);
     fillForms(dto, node, objectMdo, model);
     return dto;

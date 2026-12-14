@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:ExternalDataSource xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="6c5d7269-c7cb-3e9f-8105-81d925c7e482">
+  <producedTypes>
+    <managerType typeId="ea781777-0493-373c-9642-9447f446e588" valueTypeId="fa5bf475-812f-365d-8e21-d1b795c1ff44"/>
+    <tablesManagerType typeId="5216c447-ad1e-3d75-a002-341a5db57e79" valueTypeId="78b18cf6-116c-31f3-b7ec-98d0c4c8e2b0"/>
+    <cubesManagerType typeId="df5c9aa5-a906-359e-9a20-c304cd896c99" valueTypeId="9af5f646-febe-324b-8b7f-23febbaf7749"/>
+  </producedTypes>
+  <name>Склад</name>
+  <tables>ExternalDataSource.Склад.Table.Товары</tables>
+  <tables>ExternalDataSource.Склад.Table.Остатки</tables>
+</mdclass:ExternalDataSource>

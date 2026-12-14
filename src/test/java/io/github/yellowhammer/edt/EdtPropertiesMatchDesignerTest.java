@@ -22,8 +22,10 @@
 package io.github.yellowhammer.edt;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,8 +35,11 @@ import com.google.gson.Gson;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import io.github.yellowhammer.designerxml.SamplesSubmodulePaths;
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.cf.CfMdObjectMutations;
 import io.github.yellowhammer.designerxml.cf.MdNamedPropertyDto;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesEdit;
@@ -267,6 +272,75 @@ class EdtPropertiesMatchDesignerTest {
         .findFirst().orElseThrow().type;
       assertThat(edtType.types).as(name).containsExactlyElementsOf(designerType.types);
     }
+  }
+
+  @Test
+  void адресПоляВнешнегоИсточникаУчитываетТаблицу() throws Exception {
+    Path resources = Path.of("src", "test", "resources");
+    Path cf = resources.resolve("cf-external-data-source/ExternalDataSources");
+    Path edt = resources.resolve("edt-external-data-source/ExternalDataSources/Склад");
+    var source = MdObjectStructureRead.read(cf.resolve("Склад.xml"), SchemaVersion.V2_21);
+    assertThat(source.tables).containsExactly("Товары", "Остатки");
+    assertThat(EdtObjectStructure.read(edt.resolve("Склад.mdo"), model).tables).isEqualTo(source.tables);
+
+    for (String name : source.tables) {
+      Path file = cf.resolve("Склад/Tables/" + name + ".xml");
+      var xml = MdObjectStructureRead.read(file, SchemaVersion.V2_21);
+      var detached = MdObjectStructureRead.read(Files.readAllBytes(file), SchemaVersion.V2_21);
+      var mdo = EdtObjectStructure.read(edt.resolve("Tables/" + name + "/" + name + ".mdo"), model);
+      String prefix = "ExternalDataSource.Склад.Table." + name + ".Field.";
+      for (var table : List.of(xml, mdo, detached)) {
+        assertThat(table.tableFields.getFirst().name).isEqualTo("Код");
+        assertThat(table.tableFields).extracting(field -> field.address)
+            .containsExactly(prefix + "Код", prefix + (name.equals("Товары") ? "Артикул" : "Партия"));
+        assertThat(table.tableFields.getFirst().type.types).containsExactly("xs:string");
+      }
+    }
+  }
+
+  @Test
+  void поляУчитываютПереименованиеИсточника(@TempDir Path temp) throws Exception {
+    Path resources = Path.of("src", "test", "resources");
+    Path cf = SamplesSubmodulePaths.copy(resources.resolve("cf-external-data-source"), temp.resolve("cf"));
+    Path edt = SamplesSubmodulePaths.copy(resources.resolve("edt-external-data-source"), temp.resolve("edt"));
+    Path xml = SamplesSubmodulePaths.bareObjects(SchemaVersion.V2_21).resolve("Configuration.xml");
+    Path mdo = resources.resolve("edt-import/cf-bare-objects/2.20/src/Configuration/Configuration.mdo");
+    Path configuration = Files.writeString(cf.resolve("Configuration.xml"),
+      Files.readString(xml).replace("ВнешнийИсточник1", "Склад"));
+    Path project = Files.writeString(Files.createDirectory(edt.resolve("Configuration")).resolve("Configuration.mdo"),
+      Files.readString(mdo).replace("ВнешнийИсточник1", "Склад"));
+
+    CfMdObjectMutations.rename(configuration, cf.resolve("ExternalDataSources/Склад.xml"),
+      "ExternalDataSource", "Склад", "СкладДва");
+    EdtObjectMutations.rename(project, edt.resolve("ExternalDataSources/Склад/Склад.mdo"),
+      "ExternalDataSource", "Склад", "СкладДва");
+
+    for (String name : List.of("Товары", "Остатки")) {
+      String path = "ExternalDataSources/СкладДва/Tables/" + name;
+      var table = MdObjectStructureRead.read(cf.resolve(path + ".xml"), SchemaVersion.V2_21);
+      var edtTable = EdtObjectStructure.read(edt.resolve(path + "/" + name + ".mdo"), model);
+      for (var result : List.of(table, edtTable)) {
+        assertThat(result.tableFields).hasSize(2).allSatisfy(field -> assertThat(field.address)
+            .isEqualTo("ExternalDataSource.СкладДва.Table." + name + ".Field." + field.name));
+      }
+    }
+  }
+
+  @Test
+  void неизвестнаяТаблицаНеПолучаетПоляСоседней(@TempDir Path temp) throws Exception {
+    Path resources = Path.of("src", "test", "resources");
+    Path tables = Path.of("ExternalDataSources/Склад/Tables");
+    Path xml = SamplesSubmodulePaths.copy(resources.resolve("cf-external-data-source"), temp.resolve("cf"))
+        .resolve(tables);
+    Path mdo = SamplesSubmodulePaths.copy(resources.resolve("edt-external-data-source"), temp.resolve("edt"))
+        .resolve(tables);
+    Path unknown = Files.copy(xml.resolve("Товары.xml"), xml.resolve("Заказы.xml"));
+    Path edtUnknown = Files.copy(mdo.resolve("Товары/Товары.mdo"),
+        Files.createDirectory(mdo.resolve("Заказы")).resolve("Заказы.mdo"));
+    assertThatThrownBy(() -> MdObjectStructureRead.read(unknown, SchemaVersion.V2_21))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Заказы");
+    assertThatThrownBy(() -> EdtObjectStructure.read(edtUnknown, model))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Заказы");
   }
 
   @Test

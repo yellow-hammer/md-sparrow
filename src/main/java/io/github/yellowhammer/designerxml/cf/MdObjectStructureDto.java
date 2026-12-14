@@ -79,6 +79,8 @@ public final class MdObjectStructureDto {
   public List<String> urlTemplates;
   public List<String> channels;
   public List<String> tables;
+  /** Поля таблицы внешнего источника, каждое со своим полным адресом. */
+  public List<MdNodeDto> tableFields;
   public List<String> cubes;
   public List<String> functions;
 
@@ -107,6 +109,18 @@ public final class MdObjectStructureDto {
     this.tables = new ArrayList<>();
     this.cubes = new ArrayList<>();
     this.functions = new ArrayList<>();
+  }
+
+  /** В разных таблицах одного источника имена полей могут совпадать. */
+  public void setTableFields(String dataSource, List<MdNodeDto> fields) {
+    if (!dataSource.startsWith("ExternalDataSource.") || dataSource.endsWith(".")) {
+      throw new IllegalArgumentException("Не определён внешний источник данных таблицы " + internalName);
+    }
+    String prefix = dataSource + ".Table." + internalName + ".Field.";
+    for (MdNodeDto field : fields) {
+      field.address = prefix + field.name;
+    }
+    tableFields = fields;
   }
 
   /**
@@ -164,6 +178,7 @@ public final class MdObjectStructureDto {
   }
 
   public static final class MdNodeDto {
+    public String address;
     public String name;
     @LocalString
     public String synonym;

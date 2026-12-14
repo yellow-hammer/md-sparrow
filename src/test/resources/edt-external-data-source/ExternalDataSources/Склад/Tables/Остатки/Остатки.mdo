@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:Table xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:core="http://g5.1c.ru/v8/dt/mcore" xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="8859fa84-7e2c-4734-bedd-11ffa7b85181">
+  <producedTypes>
+    <refType typeId="0cdfd1bb-2caa-4c62-996e-d37b8a1a8d53" valueTypeId="ee827a6d-9986-4eb3-8758-ba4015151a0f"/>
+    <listType typeId="cb6f781d-abf3-4d3a-be61-05b08e594f60" valueTypeId="8c7033f0-b1c8-4cb3-be88-1372868e0e3f"/>
+    <objectType typeId="a4daeb99-e107-42ec-a450-99ab64feff44" valueTypeId="bc97045f-2e98-4352-ae84-46bbe269f544"/>
+    <managerType typeId="13f1cd4d-343e-43d1-b4cc-214b2c77289d" valueTypeId="358c478d-42ec-4904-80b8-fcbbef95d818"/>
+    <recordManagerType typeId="7bc09c76-39b6-414e-8e2d-bffbe6e6d75e" valueTypeId="8681896e-b05d-4310-94ba-eb17195162cb"/>
+    <recordSetType typeId="3921bd28-d837-43e7-8ccb-e3a0afebaacf" valueTypeId="5d97c102-c60a-4cdf-b0d2-0c578729a4c2"/>
+    <recordType typeId="ae627626-2244-4537-a1b0-c0a883912a6c" valueTypeId="4aa57488-f1b1-46f8-a6f4-9d5f0bdf500f"/>
+    <recordKeyType typeId="df0d8f86-4781-4def-99ba-8bae562d16c0" valueTypeId="a3128483-3038-4e1c-b8d7-242f63acd252"/>
+  </producedTypes>
+  <name>Остатки</name>
+  <parentDataSource>ExternalDataSource.Склад</parentDataSource>
+  <nameInDataSource>Остатки</nameInDataSource>
+  <tableDataType>NonobjectData</tableDataType>
+  <unfilledParentValue xsi:type="core:StringValue"/>
+  <useStandardCommands>true</useStandardCommands>
+  <editType>InDialog</editType>
+  <dataLockControlMode>Managed</dataLockControlMode>
+  <tableFields uuid="e83f95ba-530b-42e8-b945-1132acf0da91">
+    <name>Код</name>
+    <type>
+      <types>String</types>
+      <stringQualifiers>
+        <length>30</length>
+      </stringQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:StringValue"/>
+    <nameInDataSource>Код</nameInDataSource>
+    <allowNull>true</allowNull>
+  </tableFields>
+  <tableFields uuid="435b83f9-0dda-41fc-9a5a-af90c662c0a0">
+    <name>Партия</name>
+    <type>
+      <types>String</types>
+      <stringQualifiers>
+        <length>30</length>
+      </stringQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+    <fillValue xsi:type="core:StringValue"/>
+    <nameInDataSource>Партия</nameInDataSource>
+    <allowNull>true</allowNull>
+  </tableFields>
+</mdclass:Table>
