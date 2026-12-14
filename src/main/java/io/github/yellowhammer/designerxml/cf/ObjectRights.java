@@ -36,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -127,14 +128,22 @@ public final class ObjectRights {
     role.name = stem(roleFile);
     role.synonym = synonym(roleFile, target.edt());
     Path file = rightsFile(roleFile, target.edt());
-    String text = Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
-    role.setForNewObjects = RightsText.setForNewObjects(text);
-    Map<String, RightsText.Right> own = new LinkedHashMap<>();
-    for (RightsText.Block block : RightsText.blocksOf(text, target.object())) {
-      if (block.name().equals(target.object())) {
+    role.readonlyReason = locks.of(roleFile);
+    if (!Files.isRegularFile(file)) {
+      return role;
+    }
+    RightsText source = new RightsText(Files.readString(file, StandardCharsets.UTF_8));
+    role.setForNewObjects = source.flag("setForNewObjects");
+    Map<String, RightsText.Right> own = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    String prefix = target.object() + ".";
+    for (RightsText.Block block : source.blocks()) {
+      if (block.name().equalsIgnoreCase(target.object())) {
         for (RightsText.Right right : block.rights()) {
           own.put(right.name(), right);
         }
+        continue;
+      }
+      if (!block.name().regionMatches(true, 0, prefix, 0, prefix.length())) {
         continue;
       }
       ChildDto child = new ChildDto();
@@ -151,10 +160,9 @@ public final class ObjectRights {
         role.granted.add(right);
       }
       if (stored != null && stored.restricted()) {
-        role.restrictions.put(right, RightsText.restrictions(stored.tail()));
+        role.restrictions.put(right, stored.restrictions());
       }
     }
-    role.readonlyReason = locks.of(roleFile);
     return role;
   }
 
@@ -211,70 +219,20 @@ public final class ObjectRights {
   }
 
   private static String applyToRole(
-      String text, Target target, RoleRightsCatalog.Kind kind, List<Edit> edits, UuidOrder order) {
-    boolean byDefault = RightsText.setForNewObjects(text);
-    RightsText.Block block = null;
-    for (RightsText.Block candidate : RightsText.blocksOf(text, target.object())) {
-      if (candidate.name().equals(target.object())) {
-        block = candidate;
-        break;
-      }
-    }
-    Map<String, RightsText.Right> stored = new LinkedHashMap<>();
-    if (block != null) {
-      for (RightsText.Right right : block.rights()) {
-        stored.put(right.name(), right);
-      }
-    }
-    Map<String, Boolean> effective = new HashMap<>();
-    for (String right : kind.rights()) {
-      RightsText.Right known = stored.get(right);
-      effective.put(right, known == null ? byDefault : known.value());
-    }
+      String text, Target target, RoleRightsCatalog.Kind kind, List<Edit> edits, UuidOrder order) throws IOException {
+    RightsText source = new RightsText(text);
+    Map<String, Boolean> changes = new LinkedHashMap<>();
     for (Edit edit : edits) {
       var linked = edit.value
         ? RoleRightsCatalog.withRequired(kind, edit.right)
         : RoleRightsCatalog.withDependent(kind, edit.right);
       for (String right : linked) {
-        effective.put(right, edit.value);
+        changes.put(right, edit.value);
       }
     }
-    String eol = text.contains("\r\n") ? "\r\n" : "\n";
-    StringBuilder rights = new StringBuilder();
-    for (String right : kind.rights()) {
-      boolean value = effective.get(right);
-      RightsText.Right known = stored.get(right);
-      boolean restricted = known != null && known.restricted();
-      if (value == byDefault && !restricted) {
-        continue;
-      }
-      appendRight(rights, right, value, restricted ? known.tail() : eol + "\t\t", eol);
-    }
-    // Права вне набора вида остаются как были
-    for (RightsText.Right right : stored.values()) {
-      if (!kind.rights().contains(right.name())) {
-        appendRight(rights, right.name(), right.value(), right.tail(), eol);
-      }
-    }
-    String replacement = rights.length() == 0 ? "" : "\t<object>" + eol
-      + "\t\t<name>" + target.object() + "</name>" + eol
-      + rights
-      + "\t</object>" + eol;
-    if (block != null) {
-      return text.substring(0, block.start()) + replacement + text.substring(block.end());
-    }
-    if (replacement.isEmpty()) {
-      return text;
-    }
-    int at = order.insertionPoint(text, target.object());
-    return text.substring(0, at) + replacement + text.substring(at);
-  }
-
-  private static void appendRight(StringBuilder out, String name, boolean value, String tail, String eol) {
-    out.append("\t\t<right>").append(eol)
-      .append("\t\t\t<name>").append(name).append("</name>").append(eol)
-      .append("\t\t\t<value>").append(value).append("</value>").append(tail)
-      .append("</right>").append(eol);
+    source.edit(target.object(), changes, source.flag("setForNewObjects"), kind.rights(),
+      () -> order.insertionPoint(source, target.object()));
+    return source.updated();
   }
 
   static Target target(Path objectFile) throws IOException {
@@ -464,11 +422,11 @@ public final class ObjectRights {
       this.edt = edt;
     }
 
-    int insertionPoint(String text, String object) {
+    int insertionPoint(RightsText source, String object) {
       String own = uuid(object);
-      List<RightsText.Block> blocks = RightsText.blocks(text);
+      List<RightsText.Block> blocks = source.blocks();
       if (blocks.isEmpty() || own == null) {
-        return afterBlocks(text, blocks);
+        return source.afterBlocks();
       }
       int low = 0;
       int high = blocks.size();
@@ -484,7 +442,7 @@ public final class ObjectRights {
           high = mid;
         }
       }
-      return low < blocks.size() ? blocks.get(low).start() : afterBlocks(text, blocks);
+      return low < blocks.size() ? source.lineStart(blocks.get(low).node().start) : source.afterBlocks();
     }
 
     /** Идентификатор блока; у нечитаемого берётся ближайший соседний в пределах поиска. */
@@ -504,21 +462,6 @@ public final class ObjectRights {
         }
       }
       return null;
-    }
-
-    private static int afterBlocks(String text, List<RightsText.Block> blocks) {
-      if (!blocks.isEmpty()) {
-        return blocks.get(blocks.size() - 1).end();
-      }
-      int template = text.indexOf("<restrictionTemplate");
-      if (template >= 0) {
-        return RightsText.lineStart(text, template);
-      }
-      int closing = text.lastIndexOf("</Rights>");
-      if (closing < 0) {
-        throw new IllegalArgumentException("Файл прав без корневого элемента Rights.");
-      }
-      return RightsText.lineStart(text, closing);
     }
 
     String uuid(String object) {

@@ -6,7 +6,7 @@
 	<object>
 		<name>Document.Заказ</name>
 		<right>
-			<name>Read</name>
+			<name>Read</name><!-- по организации -->
 			<value>true</value>
 			<restrictionByCondition>
 				<condition>#Если &amp;ОграничениеПоОрганизации #Тогда

@@ -40,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -165,6 +166,31 @@ class ObjectRightsTest {
     ObjectRights.Dto edt = ObjectRights.read(FIXTURE.resolve("edt/src/Catalogs/Товары/Товары.mdo"));
 
     assertThat(new Gson().toJson(edt)).isEqualTo(new Gson().toJson(designer));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
+  void roleEditsFindExistingBlockAfterReindentAndCaseChange(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path role = project.object("Roles", "Кладовщик");
+    Path rights = RoleRightsFile.rightsPath(role);
+    RoleRightsFile.Dto before = RoleRightsFile.read(role);
+    Files.writeString(rights, Files.readString(rights).replace("\t", "    "));
+    assertThat(RoleRightsFile.read(role)).usingRecursiveComparison().isEqualTo(before);
+
+    Path order = project.object("Documents", "Заказ");
+    ObjectRights.Dto document = ObjectRights.read(order);
+    RoleRightsFile.Edit edit = new RoleRightsFile.Edit();
+    edit.object = document.object.toLowerCase(Locale.ROOT);
+    edit.right = "insert";
+    edit.value = true;
+    RoleRightsFile.applyEdits(role, List.of(edit));
+
+    assertThat(RoleRightsFile.read(role).objects).extracting(item -> item.name)
+      .containsExactlyElementsOf(before.objects.stream().map(item -> item.name).toList());
+    ObjectRights.RoleDto updated = role(ObjectRights.read(order), "Кладовщик");
+    assertThat(updated.granted).contains("Insert");
+    assertThat(updated.restrictions).isEqualTo(role(document, "Кладовщик").restrictions);
   }
 
   /** Выдача с нужными правами, снятие с зависящими, возврат к умолчанию роли, новый блок по месту. */
@@ -345,7 +371,7 @@ class ObjectRightsTest {
     for (Path file : rightsFiles) {
       String text = Files.readString(file, StandardCharsets.UTF_8);
       String previous = "";
-      for (RightsText.Block block : RightsText.blocks(text)) {
+      for (RightsText.Block block : new RightsText(text).blocks()) {
         String uuid = order.uuid(block.name());
         assertThat(uuid).as(file + ": " + block.name()).isNotNull();
         assertThat(uuid.compareTo(previous)).as(file + ": " + block.name()).isGreaterThanOrEqualTo(0);
