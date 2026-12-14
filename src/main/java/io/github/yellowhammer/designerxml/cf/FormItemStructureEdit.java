@@ -38,6 +38,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -68,17 +70,10 @@ public final class FormItemStructureEdit {
     "ExtendedTooltip", "ContextMenu", "CommandBar", "SearchString", "ViewStatus", "SearchControl",
     "RowActionsPanel", "SelectedItemsActionsPanel");
   private static final Pattern ADDITION_SOURCE = Pattern.compile("(<AdditionSource>\\s*<Item>)([^<]*)(</Item>)");
-  /**
-   * Ссылки на элемент по имени: источник дополнения таблицы, группа пользовательских настроек,
-   * таблица команды. Поля отбора условного оформления формы ищутся отдельно.
-   */
-  private static final List<Pattern> REFERENCES = List.of(
-    ADDITION_SOURCE,
-    Pattern.compile("(<UserSettingsGroup>)([^<]*)(</UserSettingsGroup>)"),
-    Pattern.compile("(<AssociatedTableElementId\\b[^>]*>)([^<]*)(</AssociatedTableElementId>)"));
-  private static final Pattern SELECTION = Pattern.compile(
-    "<(\\w+:)?selection>(.*?)</(\\w+:)?selection>", Pattern.DOTALL);
-  private static final Pattern SELECTION_FIELD = Pattern.compile("(<(?:\\w+:)?field>)([^<]*)(</(?:\\w+:)?field>)");
+  // В разобранном значении свойства первая группа пути — имя элемента формы.
+  private static final Pattern COMMAND = Pattern.compile("Form\\.Item\\.([^.]+)\\.(?i:StandardCommand)\\..+");
+  private static final Pattern SOURCE = Pattern.compile("Item\\.([^.]+)");
+  private static final Pattern CURRENT_DATA = Pattern.compile("Items\\.([^.]+)\\.(?i:CurrentData)(?:\\..+)?");
 
   private FormItemStructureEdit() {
   }
@@ -134,9 +129,9 @@ public final class FormItemStructureEdit {
     edit(formXml, version, (xml, tree) -> {
       FormTree.Node node = ownItem(tree, itemId);
       tree.ensureRemovable(node);
-      Set<String> names = new HashSet<>();
-      node.subtree().forEach(n -> names.add(n.name));
-      for (Reference reference : references(xml, tree)) {
+      Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+      node.subtree().stream().filter(n -> n.name != null).forEach(n -> names.add(n.name));
+      for (Reference reference : references(xml, null)) {
         boolean inside = reference.start >= node.start && reference.start < node.end;
         if (!inside && names.contains(reference.name)) {
           throw new IllegalArgumentException("На элемент " + reference.name + " ссылается форма (" + reference.kind
@@ -161,7 +156,7 @@ public final class FormItemStructureEdit {
       if (old.equals(newName)) {
         return List.of();
       }
-      Map<String, String> renames = new java.util.LinkedHashMap<>();
+      Map<String, String> renames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
       renames.put(old, newName);
       List<FormTree.Node> renamed = new ArrayList<>();
       renamed.add(node);
@@ -175,10 +170,10 @@ public final class FormItemStructureEdit {
       for (FormTree.Node target : renamed) {
         out.add(nameAttribute(xml, target, renames.get(target.name)));
       }
-      for (Reference reference : references(xml, tree)) {
+      for (Reference reference : references(xml, null)) {
         String to = renames.get(reference.name);
         if (to != null) {
-          out.add(new XmlGranularPatch.Replacement(reference.start, reference.end, to));
+          out.add(new XmlGranularPatch.Replacement(reference.start, reference.end, reference.renamed(to)));
         }
       }
       return out;
@@ -456,45 +451,81 @@ public final class FormItemStructureEdit {
   }
 
   private static XmlGranularPatch.Replacement nameAttribute(String xml, FormTree.Node node, String newName) {
-    int tagEnd = xml.indexOf('>', node.start);
-    Matcher name = Pattern.compile("\\sname=\"([^\"]*)\"").matcher(xml).region(node.start, tagEnd);
-    if (!name.find()) {
+    int tagEnd = FormXmlRegions.startTagEnd(xml, node.start);
+    Matcher name = Pattern.compile("\\sname\\s*=\\s*([\"'])([^\"']*)\\1").matcher(xml).region(node.start, tagEnd);
+    if (!name.find() || !name.group(2).equals(node.name)) {
       throw new IllegalStateException("У элемента " + node.name + " нет имени в файле.");
     }
-    return new XmlGranularPatch.Replacement(name.start(1), name.end(1), newName);
+    return new XmlGranularPatch.Replacement(name.start(2), name.end(2), newName);
   }
 
-  /** Ссылка формы на элемент по имени. */
-  private record Reference(String kind, String name, int start, int end) {
-  }
-
-  private static List<Reference> references(String xml, FormTree tree) {
-    List<Reference> out = new ArrayList<>();
-    for (Pattern pattern : REFERENCES) {
-      Matcher m = pattern.matcher(xml).region(0, tree.editableEnd());
-      while (m.find()) {
-        out.add(new Reference(tag(m.group(1)), m.group(2).trim(), m.start(2), m.end(2)));
-      }
+  /** Ссылка на элемент формы в значении свойства или в поле условного оформления. */
+  public record Reference(String kind, String name, int start, int end, boolean inForm, String prefix, String suffix) {
+    /**
+     * @param newName новое имя элемента
+     * @return значение свойства с прежними частями пути вокруг имени
+     */
+    public String renamed(String newName) {
+      return ScaffoldPropertyEdit.escape(prefix + newName + suffix);
     }
-    if (tree.conditionalAppearanceStart >= 0) {
-      Matcher selection = SELECTION.matcher(xml).region(tree.conditionalAppearanceStart, tree.conditionalAppearanceEnd);
-      while (selection.find()) {
-        Matcher field = SELECTION_FIELD.matcher(xml).region(selection.start(2), selection.end(2));
-        while (field.find()) {
-          out.add(new Reference("условное оформление", field.group(2).trim(), field.start(2), field.end(2)));
-        }
-      }
+  }
+
+  /**
+   * @param xml текст формы конфигуратора или EDT
+   * @param appearance отдельный файл условного оформления EDT, если он есть
+   * @return ссылки с границами значений в исходных файлах
+   * @throws IOException если XML не разобрался
+   */
+  public static List<Reference> references(String xml, String appearance) throws IOException {
+    List<Reference> out = new ArrayList<>();
+    collectReferences(XmlTextRegions.parse(xml), out);
+    if (appearance != null) {
+      appearanceReferences(XmlTextRegions.parse(appearance), false, out);
     }
     return out;
   }
 
-  private static String tag(String opening) {
-    Matcher m = Pattern.compile("<(\\w+)").matcher(opening);
-    String last = "";
-    while (m.find()) {
-      last = m.group(1);
+  private static void collectReferences(XmlTextRegions.Element parent, List<Reference> out) {
+    for (var node : parent.children) {
+      switch (node.local) {
+        case "BaseForm" -> { } // Сохранённая форма расширения не редактируется.
+        case "ConditionalAppearance" -> appearanceReferences(node, true, out);
+        case "CommandName", "commandName" -> pathReference(node, COMMAND, out);
+        case "CommandSource", "commandSource" -> pathReference(node, SOURCE, out);
+        case "DataPath", "TitleDataPath", "segments" -> pathReference(node, CURRENT_DATA, out);
+        case "AdditionSource" -> directReference(node.child("Item"), true, out);
+        case "associatedTableElementId" -> directReference(node.child("value"), true, out);
+        case "AssociatedTableElementId", "UserSettingsGroup", "userSettingsGroup", "source" ->
+          directReference(node, true, out);
+        default -> collectReferences(node, out);
+      }
     }
-    return last;
+  }
+
+  private static void pathReference(XmlTextRegions.Element node, Pattern path, List<Reference> out) {
+    String value = node.value().trim();
+    Matcher part = path.matcher(value);
+    if (node.children.isEmpty() && part.matches()) {
+      out.add(new Reference(node.local, part.group(1), node.openEnd, node.closeStart, true,
+        value.substring(0, part.start(1)), value.substring(part.end(1))));
+    }
+  }
+
+  private static void directReference(XmlTextRegions.Element node, boolean inForm, List<Reference> out) {
+    if (node != null && node.children.isEmpty() && !node.value().isBlank()) {
+      String kind = node.local.equals("field") ? "условное оформление" : node.local;
+      out.add(new Reference(kind, node.value().trim(), node.openEnd, node.closeStart, inForm, "", ""));
+    }
+  }
+
+  private static void appearanceReferences(XmlTextRegions.Element appearance, boolean inForm, List<Reference> out) {
+    for (var rule : appearance.children("item")) {
+      for (var selection : rule.children("selection")) {
+        for (var item : selection.children("item")) {
+          directReference(item.child("field"), inForm, out);
+        }
+      }
+    }
   }
 
   // ---------- текст ----------
