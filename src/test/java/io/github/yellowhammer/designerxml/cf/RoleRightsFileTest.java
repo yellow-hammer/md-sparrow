@@ -73,33 +73,32 @@ class RoleRightsFileTest {
     Path roleXml = copyRoleWithRightsForNewObjects();
     Path rights = RoleRightsFile.rightsPath(roleXml);
     String before = Files.readString(rights);
-    // Объект, у которого чтение не записано: оно выдано умолчанием роли
-    String catalog = RoleRightsFile.read(roleXml).objects.stream()
-      .filter(item -> item.name.split("\\.").length == 2)
-      .filter(item -> item.rights.stream().noneMatch(right -> "Read".equals(right.name)))
+    String document = RoleRightsFile.read(roleXml).objects.stream()
+      .filter(item -> item.name.startsWith("Document.") && item.name.split("\\.").length == 2)
+      .filter(item -> item.rights.stream().noneMatch(right -> "InputByString".equals(right.name)))
       .map(item -> item.name)
       .findFirst()
-      .orElseThrow(() -> new AssertionError("в роли нет объекта без записи чтения"));
+      .orElseThrow();
 
     RoleRightsFile.Edit revoke = new RoleRightsFile.Edit();
-    revoke.object = catalog;
-    revoke.right = "Read";
+    revoke.object = document;
+    revoke.right = "InputByString";
     revoke.value = false;
     RoleRightsFile.applyEdits(roleXml, List.of(revoke));
 
     assertThat(RoleRightsFile.read(roleXml).objects)
-      .filteredOn(item -> catalog.equals(item.name))
+      .filteredOn(item -> document.equals(item.name))
       .singleElement()
       .satisfies(item -> assertThat(item.rights)
         .anySatisfy(right -> {
-          assertThat(right.name).isEqualTo("Read");
+          assertThat(right.name).isEqualTo("InputByString");
           assertThat(right.value).isFalse();
         }));
 
     // Возврат к умолчанию убирает запись, и файл становится прежним
     RoleRightsFile.Edit grant = new RoleRightsFile.Edit();
-    grant.object = catalog;
-    grant.right = "Read";
+    grant.object = document;
+    grant.right = "InputByString";
     grant.value = true;
     RoleRightsFile.applyEdits(roleXml, List.of(grant));
     assertThat(Files.readString(rights)).isEqualTo(before);

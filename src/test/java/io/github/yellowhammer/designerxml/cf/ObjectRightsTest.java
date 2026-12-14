@@ -149,6 +149,86 @@ class ObjectRightsTest {
     assertThat(storekeeper.restrictions.get("Insert").get(0).get("condition")).isEqualTo("ГДЕ ЛОЖЬ");
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
+  void roleEditsFollowObjectDependencies(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path catalog = project.object("Catalogs", "Товары");
+    Path guest = project.object("Roles", "Гость");
+    RoleRightsFile.Edit edit = new RoleRightsFile.Edit();
+    String object = ObjectRights.read(catalog).object;
+    edit.object = object + "Отсутствует";
+    edit.right = "interactiveinsert";
+    edit.value = true;
+
+    Path rights = RoleRightsFile.rightsPath(guest);
+    String before = Files.readString(rights);
+    assertThatThrownBy(() -> RoleRightsFile.applyEdits(guest, List.of(edit), Map.of("setForNewObjects", true)))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(edit.object);
+    assertThat(Files.readString(rights)).isEqualTo(before);
+
+    edit.object = object.toLowerCase(Locale.ROOT);
+    RoleRightsFile.applyEdits(guest, List.of(edit));
+    assertThat(RoleRightsFile.read(guest).objects).extracting(item -> item.name).contains(object);
+    assertThat(role(ObjectRights.read(catalog), "Гость").granted)
+      .containsExactly("Read", "Insert", "Update", "View", "InteractiveInsert", "Edit");
+
+    edit.right = "View";
+    edit.value = false;
+    RoleRightsFile.applyEdits(guest, List.of(edit));
+    assertThat(role(ObjectRights.read(catalog), "Гость").granted).containsExactly("Read", "Insert", "Update");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
+  void unsupportedRoleRightLeavesFlagsAndRightsUntouched(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path catalog = project.object("Catalogs", "Товары");
+    ObjectRights.Dto goods = ObjectRights.read(catalog);
+    Path role = project.object("Roles", "Кладовщик");
+    Path file = RoleRightsFile.rightsPath(role);
+    String before = Files.readString(file);
+    String child = goods.object + "." + role(goods, "Кладовщик").children.getFirst().name;
+    RoleRightsFile.Edit edit = new RoleRightsFile.Edit();
+    edit.right = "Posting";
+    edit.value = true;
+
+    for (String object : List.of(goods.object, child, goods.object + ".", child + ".Attribute")) {
+      edit.object = object;
+      assertThatThrownBy(() -> RoleRightsFile.applyEdits(role, List.of(edit), Map.of("setForNewObjects", true)))
+        .isInstanceOf(IllegalArgumentException.class);
+      assertThat(Files.readString(file)).isEqualTo(before);
+    }
+
+    edit.object = child;
+    edit.right = "View";
+    RoleRightsFile.applyEdits(role, List.of(edit));
+    ObjectRights.RoleDto updated = role(ObjectRights.read(catalog), "Кладовщик");
+    assertThat(updated.children.getFirst().rights).containsEntry("View", true).containsEntry("Edit", false);
+    assertThat(updated.granted).isEqualTo(role(goods, "Кладовщик").granted);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
+  void grantingUpdateKeepsBothReadRestrictions(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path catalog = project.object("Catalogs", "Товары");
+    Path role = project.object("Roles", "Кладовщик");
+    Path rights = RoleRightsFile.rightsPath(role);
+    Files.writeString(rights, Files.readString(rights).replace("\t", "    "));
+    ObjectRights.Dto before = ObjectRights.read(catalog);
+    RoleRightsFile.Edit edit = new RoleRightsFile.Edit();
+    edit.object = before.object;
+    edit.right = "Update";
+    edit.value = true;
+    RoleRightsFile.applyEdits(role, List.of(edit));
+
+    ObjectRights.RoleDto after = role(ObjectRights.read(catalog), "Кладовщик");
+    assertThat(after.granted).contains("Read", "Update");
+    assertThat(after.restrictions).isEqualTo(role(before, "Кладовщик").restrictions);
+    assertThat(after.restrictions.get("Read")).hasSize(2);
+  }
+
   @Test
   void readsConfigurationRights() throws Exception {
     ObjectRights.Dto dto = ObjectRights.read(FIXTURE.resolve("cf/Configuration.xml"));

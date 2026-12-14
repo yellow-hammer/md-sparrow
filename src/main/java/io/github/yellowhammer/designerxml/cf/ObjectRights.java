@@ -21,9 +21,13 @@
  */
 package io.github.yellowhammer.designerxml.cf;
 
+import io.github.yellowhammer.edt.EdtConfigurationReader;
 import io.github.yellowhammer.edt.EdtLayout;
+import io.github.yellowhammer.edt.EdtModel;
 import io.github.yellowhammer.edt.EdtObjectReader;
 import io.github.yellowhammer.edt.EdtSupportRules;
+
+import jakarta.xml.bind.JAXBException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -223,16 +227,37 @@ public final class ObjectRights {
     RightsText source = new RightsText(text);
     Map<String, Boolean> changes = new LinkedHashMap<>();
     for (Edit edit : edits) {
-      var linked = edit.value
-        ? RoleRightsCatalog.withRequired(kind, edit.right)
-        : RoleRightsCatalog.withDependent(kind, edit.right);
-      for (String right : linked) {
-        changes.put(right, edit.value);
-      }
+      kind.change(changes, edit.right, edit.value);
     }
     source.edit(target.object(), changes, source.flag("setForNewObjects"), kind.rights(),
       () -> order.insertionPoint(source, target.object()));
     return source.updated();
+  }
+
+  /** Полные имена объектов в написании конфигурации или расширения, включая саму конфигурацию. */
+  static Map<String, String> declaredObjects(Path configuration) throws IOException {
+    Target owner = target(configuration);
+    List<ChildObjectEntry> entries;
+    if (owner.edt()) {
+      entries = EdtConfigurationReader.listChildObjects(configuration, EdtModel.bundled());
+    } else {
+      var version = SupportedSchemaVersions.requireSupported(
+        MetaDataObjectHeadReader.readMetaDataObjectVersion(configuration));
+      try {
+        entries = ConfigurationChildObjectsExtractor.readChildObjects(configuration, version);
+      } catch (JAXBException e) {
+        throw new IOException("Не удалось прочитать состав конфигурации: " + configuration, e);
+      }
+    }
+    Map<String, String> names = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    names.put(owner.object(), owner.object());
+    for (ChildObjectEntry entry : entries) {
+      String name = entry.objectType() + "." + entry.name();
+      if (names.put(name, name) != null) {
+        throw new IllegalArgumentException("Повторяющееся имя в составе конфигурации: " + name);
+      }
+    }
+    return names;
   }
 
   static Target target(Path objectFile) throws IOException {
