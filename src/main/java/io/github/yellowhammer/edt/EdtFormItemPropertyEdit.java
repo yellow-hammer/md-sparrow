@@ -45,6 +45,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyChangeDto;
+import io.github.yellowhammer.designerxml.cf.FormItemStructureEdit;
 import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.edt.EdtObjectReader.EdtNode;
@@ -352,10 +353,10 @@ public final class EdtFormItemPropertyEdit {
     for (EdtObjectRegions.Child child : EdtObjectRegions.children(xml, owner)) {
       int written = order.indexOf(child.name());
       if (place >= 0 && written > place) {
-        return EdtObjectRegions.lineStart(xml, child.region().start());
+        return FormItemStructureEdit.lineStart(xml, child.region().start());
       }
     }
-    return EdtObjectRegions.closingTagLine(xml, owner);
+    return FormItemStructureEdit.lineStart(xml, xml.lastIndexOf("</", owner.end() - 1));
   }
 
   /** Разметка свойства в записи EDT. */

@@ -30,6 +30,8 @@ import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -162,6 +164,29 @@ class FormItemStructureEditTest {
 
     FormItemStructureEdit.move(form, SchemaVersion.V2_20, footer.id, owner.id, next);
     assertThat(text()).isEqualTo(original);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void movingIntoGroupPreservesMultilineTitle(boolean compact) throws Exception {
+    form = form.getParent().getParent().resolveSibling("ФормаПодключенияКСлужбеПоддержки").resolve("Ext/Form.xml");
+    if (compact) {
+      Files.writeString(form, text().replaceAll(">\\s+<", "><"));
+    }
+    FormContentDto before = content();
+    FormItemDto label = item("ДекорацияУспешноеПодключение");
+    FormItemDto button = item("ПерейтиКОбращениям");
+    String owner = parentOf(button.id).id;
+    assertThat(label.title).contains("\n");
+    FormItemDto group = item("ГруппаСостояниеПодключения");
+
+    FormItemStructureEdit.move(form, SchemaVersion.V2_20, label.id, group.id, null);
+
+    assertThat(parentOf(label.id).id).isEqualTo(group.id);
+    assertThat(item(label.name)).usingRecursiveComparison().isEqualTo(label);
+    assertThat(parentOf(button.id).id).isEqualTo(owner);
+    assertThat(item(button.name)).usingRecursiveComparison().isEqualTo(button);
+    assertThat(content()).usingRecursiveComparison().ignoringFields("items").isEqualTo(before);
   }
 
   @Test
