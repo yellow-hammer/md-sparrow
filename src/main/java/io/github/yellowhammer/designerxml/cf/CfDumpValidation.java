@@ -37,6 +37,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -61,6 +62,12 @@ public final class CfDumpValidation {
   public static final String KIND_ORPHAN_FILE = "orphan-file";
   /** Объект объявлен в составе дважды. */
   public static final String KIND_DUPLICATE_ENTRY = "duplicate-entry";
+  /** Несколько объектов одной выгрузки с одним идентификатором. */
+  public static final String KIND_DUPLICATE_UUID = "duplicate-uuid";
+  /** В описании объекта нет корректного идентификатора. */
+  public static final String KIND_INVALID_UUID = "invalid-uuid";
+  /** Описание не соответствует объявлению объекта. */
+  public static final String KIND_OBJECT_MISMATCH = "object-mismatch";
   /** Тип объекта неизвестен формату выгрузки. */
   public static final String KIND_UNKNOWN_TYPE = "unknown-type";
   /** Типы в составе идут не в том порядке, что задан схемой. */
@@ -76,17 +83,11 @@ public final class CfDumpValidation {
   /** У файла объекта не читается версия формата: файл не похож на выгрузку объекта. */
   public static final String KIND_VERSION_UNREADABLE = "version-unreadable";
 
-  /** Версия формата с корневого элемента; {@code <?xml version="1.0"?>} не подходит, потому и {@code [A-Za-z]}. */
   /** Версия формата в {@code ConfigDumpInfo.xml}: корень там не {@code MetaDataObject}. */
   private static final Pattern DUMP_INFO_VERSION =
     Pattern.compile("<ConfigDumpInfo\\b[^>]*\\sversion=\"([^\"]+)\"");
   private static final Pattern OBJECT_REFERENCE = Pattern.compile(">([A-Za-z][A-Za-z0-9]*)\\.([^<>\\s\"]+)<");
-  private static final String CHILD_OBJECTS_OPEN = "<ChildObjects>";
-  private static final String CHILD_OBJECTS_CLOSE = "</ChildObjects>";
-  private static final Pattern CHILD_OBJECT = Pattern.compile("<(\\w+)>([^<]*)</\\1>");
   private static final Pattern DUMP_INFO_NAME = Pattern.compile("<Metadata name=\"([^\"]+)\"");
-  /** Корневой элемент с десятком объявлений пространств имён не длиннее этого; версия - в его конце. */
-  private static final int HEAD_CHARS = 4096;
 
   private CfDumpValidation() {
   }
@@ -120,36 +121,28 @@ public final class CfDumpValidation {
       return findings;
     }
 
-    List<ChildObjectEntry> declared = readDeclared(configurationText);
+    List<ChildObjectEntry> declared = readDeclared(XmlTextRegions.parse(configurationText).child("Configuration"));
     checkTypes(declared, version.get(), findings);
     Set<String> declaredKeys = checkDuplicates(declared, findings);
-    checkDeclaredFiles(cfRoot, declared, findings);
+    Map<UUID, String> paths = new HashMap<>();
+    checkDeclaredFiles(cfRoot, declared, versionAttribute, paths, findings);
     checkOrphanFiles(cfRoot, declared, findings);
-    checkObjectVersions(cfRoot, declared, versionAttribute, findings);
-    checkReferences(cfRoot, configurationText, declaredKeys, findings);
+    checkReferences(cfRoot, configurationText, declaredKeys, paths, findings);
     checkDumpInfo(cfRoot, declaredKeys, versionAttribute, findings);
     return findings;
   }
 
-  /**
-   * Состав в том порядке, в каком он записан в файле.
-   *
-   * <p>Читается из текста, а не через JAXB: модель отдаёт объекты по порядку схемы и молча
-   * выбрасывает неизвестные элементы, то есть ровно то, что проверка и должна увидеть.
-   */
-  private static List<ChildObjectEntry> readDeclared(String configurationText) {
-    int start = configurationText.indexOf(CHILD_OBJECTS_OPEN);
-    int end = configurationText.indexOf(CHILD_OBJECTS_CLOSE);
-    if (start < 0 || end < start) {
+  /** JAXB возвращает объекты в порядке схемы и пропускает неизвестные элементы. */
+  private static List<ChildObjectEntry> readDeclared(XmlTextRegions.Element owner) {
+    var children = owner == null ? null : owner.child("ChildObjects");
+    if (children == null) {
       return List.of();
     }
-    String body = configurationText.substring(start + CHILD_OBJECTS_OPEN.length(), end);
     List<ChildObjectEntry> declared = new ArrayList<>();
-    Matcher matcher = CHILD_OBJECT.matcher(body);
-    while (matcher.find()) {
-      String name = matcher.group(2).trim();
+    for (var child : children.children) {
+      String name = child.value().trim();
       if (!name.isEmpty()) {
-        declared.add(new ChildObjectEntry(matcher.group(1), name));
+        declared.add(new ChildObjectEntry(child.local, name));
       }
     }
     return declared;
@@ -204,19 +197,62 @@ public final class CfDumpValidation {
     return keys;
   }
 
-  /** Объявленные объекты, которых нет на диске. */
-  private static void checkDeclaredFiles(Path cfRoot, List<ChildObjectEntry> declared, List<CfDumpFinding> findings)
-    throws IOException {
+  /** Сверяем объявление, идентификатор и версию за одно чтение заголовка. */
+  private static void checkDeclaredFiles(
+    Path cfRoot, List<ChildObjectEntry> declared, String expectedVersion,
+    Map<UUID, String> paths, List<CfDumpFinding> findings) {
     for (ChildObjectEntry entry : declared) {
       Cancellation.checkpoint();
-      if (CfObjectPathResolver.objectXml(cfRoot, entry.objectType(), entry.name()).isPresent()) {
+      String type = entry.objectType();
+      String name = entry.name();
+      String subdir = CfObjectPathResolver.subdirsByType().get(type);
+      String path = subdir == null ? "" : subdir + "/" + name + ".xml";
+      Path file = cfRoot.resolve(path);
+      if (!Files.isRegularFile(file)) {
+        findings.add(CfDumpFinding.ofObject(path, type, name, KIND_MISSING_FILE,
+          "объект объявлен в составе, файла нет: " + type + "." + name));
         continue;
       }
-      String subdir = CfObjectPathResolver.subdirsByType().get(entry.objectType());
-      String expected = subdir == null ? "" : subdir + "/" + entry.name() + ".xml";
-      findings.add(CfDumpFinding.ofObject(
-        expected, entry.objectType(), entry.name(), KIND_MISSING_FILE,
-        "объект объявлен в составе, файла нет: " + entry.objectType() + "." + entry.name()));
+      MetaDataObjectHeadReader.Header head;
+      try {
+        head = MetaDataObjectHeadReader.readObject(file);
+      } catch (IOException e) {
+        findings.add(CfDumpFinding.ofObject(path, type, name, KIND_VERSION_UNREADABLE,
+          "у файла объекта не читается версия формата"));
+        continue;
+      }
+      if (!expectedVersion.equals(head.version())) {
+        findings.add(CfDumpFinding.ofObject(path, type, name, KIND_VERSION_MISMATCH,
+          "версия формата " + head.version() + " не совпадает с версией конфигурации " + expectedVersion));
+      }
+      if (!type.equals(head.type()) || !name.equals(head.name())) {
+        String actual = head.type() == null ? "нет описания объекта" : head.type() + "." + head.name();
+        findings.add(CfDumpFinding.ofObject(path, type, name, KIND_OBJECT_MISMATCH,
+          "в составе " + type + "." + name + ", в файле " + actual));
+      }
+      if (head.type() != null) {
+        checkUuid(path, entry, head.uuid(), paths, findings);
+      }
+    }
+  }
+
+  private static void checkUuid(
+    String path, ChildObjectEntry entry, String value, Map<UUID, String> paths, List<CfDumpFinding> findings) {
+    UUID uuid;
+    try {
+      uuid = UUID.fromString(value == null ? "" : value);
+    } catch (IllegalArgumentException e) {
+      uuid = null;
+    }
+    if (uuid == null || !uuid.toString().equalsIgnoreCase(value) || uuid.equals(new UUID(0, 0))) {
+      findings.add(CfDumpFinding.ofObject(path, entry.objectType(), entry.name(), KIND_INVALID_UUID,
+        "отсутствует или неверно указан UUID объекта"));
+      return;
+    }
+    String first = paths.putIfAbsent(uuid, path);
+    if (first != null && !first.equals(path)) {
+      findings.add(CfDumpFinding.ofObject(path, entry.objectType(), entry.name(), KIND_DUPLICATE_UUID,
+        "одинаковый UUID " + uuid + " в файлах " + first + " и " + path));
     }
   }
 
@@ -244,32 +280,6 @@ public final class CfDumpValidation {
     }
   }
 
-  /** Версия формата объектов против версии конфигурации. */
-  private static void checkObjectVersions(
-    Path cfRoot, List<ChildObjectEntry> declared, String expectedVersion, List<CfDumpFinding> findings)
-    throws IOException {
-    for (ChildObjectEntry entry : declared) {
-      Cancellation.checkpoint();
-      Optional<Path> file = CfObjectPathResolver.objectXml(cfRoot, entry.objectType(), entry.name());
-      if (file.isEmpty()) {
-        continue;
-      }
-      Optional<String> version = metaDataObjectVersion(file.get());
-      if (version.isEmpty()) {
-        findings.add(CfDumpFinding.ofObject(
-          relative(cfRoot, file.get()), entry.objectType(), entry.name(), KIND_VERSION_UNREADABLE,
-          "у файла объекта не читается версия формата"));
-        continue;
-      }
-      if (version.get().equals(expectedVersion)) {
-        continue;
-      }
-      findings.add(CfDumpFinding.ofObject(
-        relative(cfRoot, file.get()), entry.objectType(), entry.name(), KIND_VERSION_MISMATCH,
-        "версия формата " + version.get() + " не совпадает с версией конфигурации " + expectedVersion));
-    }
-  }
-
   /**
    * Ссылки на объекты из {@code Configuration.xml} и составов подсистем.
    *
@@ -277,8 +287,8 @@ public final class CfDumpValidation {
    * подсистемы в состав конфигурации не входят, но ссылаться на них можно.
    */
   private static void checkReferences(
-    Path cfRoot, String configurationText, Set<String> declaredKeys, List<CfDumpFinding> findings)
-    throws IOException {
+    Path cfRoot, String configurationText, Set<String> declaredKeys,
+    Map<UUID, String> paths, List<CfDumpFinding> findings) throws IOException {
     Map<String, Boolean> resolved = new HashMap<>();
     checkReferencesIn(cfRoot, CfLayout.CONFIGURATION_XML, configurationText, declaredKeys, resolved, findings);
     Path subsystems = cfRoot.resolve("Subsystems");
@@ -294,9 +304,24 @@ public final class CfDumpValidation {
     }
     for (Path file : files) {
       Cancellation.checkpoint();
-      checkReferencesIn(
-        cfRoot, relative(cfRoot, file), Files.readString(file, StandardCharsets.UTF_8),
-        declaredKeys, resolved, findings);
+      String text = Files.readString(file, StandardCharsets.UTF_8);
+      String path = relative(cfRoot, file);
+      checkReferencesIn(cfRoot, path, text, declaredKeys, resolved, findings);
+      if ("Subsystems".equals(file.getParent().getFileName().toString())) {
+        var subsystem = XmlTextRegions.parse(text).child("Subsystem");
+        Path directory = CfLayout.objectDirectory(file);
+        if (subsystem != null && !file.getParent().equals(subsystems)) {
+          var entry = new ChildObjectEntry("Subsystem", directory.getFileName().toString());
+          checkUuid(path, entry, subsystem.attributes.get("uuid"), paths, findings);
+        }
+        Path children = directory.resolve("Subsystems");
+        for (ChildObjectEntry child : readDeclared(subsystem)) {
+          if ("Subsystem".equals(child.objectType()) && !Files.isRegularFile(children.resolve(child.name() + ".xml"))) {
+            findings.add(CfDumpFinding.ofObject(path, child.objectType(), child.name(), KIND_MISSING_FILE,
+              "нет файла вложенной подсистемы " + child.name()));
+          }
+        }
+      }
     }
   }
 
