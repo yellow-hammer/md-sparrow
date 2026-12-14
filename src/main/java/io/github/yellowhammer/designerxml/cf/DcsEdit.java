@@ -599,7 +599,7 @@ public final class DcsEdit {
       throw new IllegalArgumentException(
         "Текст запроса набора данных " + setName + " пуст: заполнять поля не из чего.");
     }
-    DcsQueryModel.Selection selection = DcsQueryModel.parseSelection(query);
+    DcsQueryModel.Selection selection = DcsQueryModel.parseSelection(query, templateXml, version);
     List<XmlLines.Node> children = XmlLines.childrenAt(text, target.start());
     // Сверка и по field: путь поля может отличаться от колонки (Итоги.СуммаОплаты у СуммаОплаты).
     // Регистр не учитывается, как в платформе

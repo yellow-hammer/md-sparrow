@@ -27,6 +27,7 @@ import com.google.gson.JsonObject;
 import io.github.yellowhammer.designerxml.DesignerXml;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.reflect.JaxbReflect;
+import io.github.yellowhammer.edt.EdtConfigurationLists;
 import io.github.yellowhammer.edt.EdtLayout;
 import io.github.yellowhammer.edt.EdtModel;
 import io.github.yellowhammer.edt.EdtObjectProperties;
@@ -183,6 +184,56 @@ public final class MdQueryTables {
       }
     }
     return compositions == null ? List.of() : compositions.collected();
+  }
+
+  /** По описанию источника отличаем табличную часть от перехода по ссылке в запросе СКД. */
+  static Optional<List<String>> tabularSectionNames(Path template, SchemaVersion version, String table) {
+    String[] path = table.split("\\.");
+    if (path.length != 2) {
+      return Optional.of(List.of());
+    }
+    String type = NAMES.objects.entrySet().stream()
+      .filter(e -> path[0].equalsIgnoreCase(e.getKey()) || path[0].equalsIgnoreCase(e.getValue()))
+      .map(Map.Entry::getKey).findFirst().orElse(null);
+    if (type == null || !REF_KINDS.contains(type) || "Enum".equals(type)) {
+      return Optional.of(List.of());
+    }
+    boolean edt = EdtLayout.isSchemaFile(template.toString());
+    String config = edt ? EdtLayout.CONFIGURATION_MDO : CfLayout.CONFIGURATION_XML;
+    Path root = template.toAbsolutePath().getParent();
+    while (root != null && !Files.isRegularFile(root.resolve(config))) {
+      root = root.getParent();
+    }
+    if (root == null) {
+      return Optional.empty();
+    }
+    try {
+      Optional<Path> file = edt ? EdtLayout.objectMdo(root, type, path[1])
+        : CfObjectPathResolver.objectXml(root, type, path[1]);
+      if (file.isEmpty()) {
+        List<String> names = edt ? EdtConfigurationLists.names(root.resolve(config), EdtModel.bundled(), type)
+          : ConfigurationChildObjectLister.listNames(root.resolve(config), version, type);
+        String name = names.stream().filter(path[1]::equalsIgnoreCase).findFirst().orElse(null);
+        if (name == null) {
+          return Optional.empty();
+        }
+        file = edt ? EdtLayout.objectMdo(root, type, name) : CfObjectPathResolver.objectXml(root, type, name);
+        if (file.isEmpty()) {
+          return Optional.empty();
+        }
+      }
+      MdObjectStructureDto object = edt ? EdtObjectStructure.read(file.get(), EdtModel.bundled())
+        : MdObjectStructureRead.read(file.get(), version);
+      List<String> names = new ArrayList<>();
+      object.tabularSections.forEach(section -> names.add(section.name));
+      for (var section : object.standardTabularSections) {
+        names.add(section.name);
+        names.add(NAMES.standardTabularSections.getOrDefault(section.name, section.name));
+      }
+      return Optional.of(names);
+    } catch (IOException | JAXBException e) {
+      throw new IllegalArgumentException("Не удалось прочитать табличные части " + table, e);
+    }
   }
 
   private static boolean english(String lang) {
