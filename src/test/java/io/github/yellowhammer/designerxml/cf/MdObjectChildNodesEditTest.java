@@ -26,9 +26,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
+import io.github.yellowhammer.designerxml.cli.DesignerXmlCli;
 
 import com.google.gson.Gson;
+import picocli.CommandLine;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 
 /**
@@ -124,6 +128,65 @@ class MdObjectChildNodesEditTest {
     write(file, dto);
 
     assertWrittenLikePlatform(file);
+  }
+
+  @Test
+  void documentAndAttributeRenamesUpdateOnlyJournalReferences() throws Exception {
+    Path journal = root.resolve("DocumentJournals/Журнал1.xml");
+    Path document = root.resolve("Documents/Документ1.xml");
+    Path renamed = document.resolveSibling("Отгрузка.xml");
+    String initial = Files.readString(journal);
+
+    CfMdObjectMutations.rename(root.resolve("Configuration.xml"), document, "Document", "Документ1", "Отгрузка");
+    MdObjectChildMutations.renameAttribute(renamed, SchemaVersion.V2_20, "Реквизит1", "Артикул");
+
+    assertThat(Files.readString(journal)).isEqualTo(initial.replace("Документ1", "Отгрузка").replace("Реквизит1", "Артикул"));
+    MdObjectChildMutations.renameAttribute(renamed, SchemaVersion.V2_20, "Артикул", "Реквизит1");
+    CfMdObjectMutations.rename(root.resolve("Configuration.xml"), renamed, "Document", "Отгрузка", "Документ1");
+    assertThat(Files.readString(journal)).isEqualTo(initial);
+  }
+
+  @Test
+  void renameCommandsLeaveAllFilesIntactWhenJournalIsReadOnly() throws IOException {
+    Path configuration = root.resolve("Configuration.xml");
+    Path document = root.resolve("Documents/Документ1.xml");
+    Path journal = root.resolve("DocumentJournals/Журнал1.xml");
+    var cli = new CommandLine(new DesignerXmlCli());
+
+    Assumptions.assumeTrue(journal.toFile().setReadOnly());
+    try {
+      Assumptions.assumeFalse(Files.isWritable(journal));
+      assertThat(cli.execute("cf-md-attribute-rename", document.toString(), "-v", "V2_20",
+        "--old-name", "Реквизит1", "--new-name", "Артикул")).isEqualTo(2);
+      assertThat(cli.execute("cf-md-object-rename", configuration.toString(), document.toString(),
+        "--tag", "Document", "--old-name", "Документ1", "--new-name", "Отгрузка")).isEqualTo(2);
+      Path params = root.resolve("rename.json");
+      Files.writeString(params, new Gson().toJson(Map.of(
+        "op", "cf-md-object-rename", "schemaVersion", "V2_20", "configurationXml", configuration.toString(),
+        "objectXml", document.toString(), "tag", "Document", "oldName", "Документ1", "newName", "Отгрузка")));
+      assertThat(cli.execute("apply-mutation", "--params", params.toString())).isEqualTo(2);
+      assertThat(document.resolveSibling("Отгрузка.xml")).doesNotExist();
+      for (Path file : List.of(configuration, document, journal)) {
+        assertThat(file).hasSameBinaryContentAs(BEFORE.resolve(root.relativize(file)));
+      }
+    } finally {
+      assertThat(journal.toFile().setWritable(true)).isTrue();
+    }
+  }
+
+  @Test
+  void journalProtectsReferencedDocumentAndAttributeBeforeDeletion() throws Exception {
+    Path configuration = root.resolve("Configuration.xml");
+    Path document = root.resolve("Documents/Документ1.xml");
+    Path journal = root.resolve("DocumentJournals/Журнал1.xml");
+
+    assertThatThrownBy(() -> MdObjectChildMutations.deleteAttribute(document, SchemaVersion.V2_20, "Реквизит1"))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Журнал1").hasMessageContaining("Колонка1");
+    assertThatThrownBy(() -> CfMdObjectMutations.delete(configuration, document, "Document", "Документ1"))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Журнал1");
+    for (Path file : List.of(configuration, document, journal)) {
+      assertThat(file).hasSameBinaryContentAs(BEFORE.resolve(root.relativize(file)));
+    }
   }
 
   @Test

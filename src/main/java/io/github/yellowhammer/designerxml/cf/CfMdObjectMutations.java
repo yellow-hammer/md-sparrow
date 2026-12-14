@@ -51,6 +51,7 @@ public final class CfMdObjectMutations {
   public static void delete(Path configurationXml, Path objectXml, String xmlTag, String objectName)
     throws IOException {
     validateInputs(configurationXml, objectXml, xmlTag, objectName);
+    DocumentJournalReferences.ensureUnused(objectXml, null);
     ConfigurationChildObjectMutator.remove(configurationXml, xmlTag, objectName);
     deleteContentIfExists(objectXml, objectName);
     Files.deleteIfExists(objectXml);
@@ -74,10 +75,12 @@ public final class CfMdObjectMutations {
     }
     String source = Files.readString(objectXml, StandardCharsets.UTF_8);
     String renamed = replaceObjectName(source, oldName, newName);
+    var journals = DocumentJournalReferences.prepare(objectXml, null, newName);
     Files.writeString(targetXml, renamed, StandardCharsets.UTF_8);
     moveContentIfExists(objectXml, xmlTag, oldName, newName);
     Files.deleteIfExists(objectXml);
     ConfigurationChildObjectMutator.rename(configurationXml, xmlTag, oldName, newName);
+    journals.write();
   }
 
   public static void duplicate(

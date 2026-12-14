@@ -320,6 +320,13 @@ final class StagedFileSystemProvider extends FileSystemProvider {
       Path key = entry.getKey();
       Kind disk = diskKind(key);
       Entry value = entry.getValue();
+      if (disk == Kind.FILE && value instanceof StagedFile file && Arrays.equals(file.bytes(), Files.readAllBytes(key))) {
+        continue;
+      }
+      // Замена через временный файл возможна даже для файла только для чтения.
+      if (disk == Kind.FILE && !Files.isWritable(key)) {
+        throw new IOException("Нет прав на запись файла " + key);
+      }
       if (value instanceof Deleted) {
         if (disk != Kind.ABSENT) {
           removals.add(key);
@@ -335,9 +342,7 @@ final class StagedFileSystemProvider extends FileSystemProvider {
         if (disk == Kind.DIRECTORY) {
           removals.add(key);
         }
-        if (disk != Kind.FILE || !Arrays.equals(file.bytes(), Files.readAllBytes(key))) {
-          files.put(key, file.bytes());
-        }
+        files.put(key, file.bytes());
       }
     }
     // Вложенное удаляется раньше каталога, каталоги создаются от корня
