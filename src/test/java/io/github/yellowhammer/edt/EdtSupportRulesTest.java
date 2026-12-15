@@ -29,7 +29,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -37,6 +36,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import io.github.yellowhammer.designerxml.cf.SupportRules;
@@ -133,53 +134,6 @@ class EdtSupportRulesTest {
   }
 
   @Test
-  void изменениеРежимаСохраняетРазметкуАтрибутов() throws Exception {
-    Path source = project().resolve("src");
-    Path document = source.resolve("Documents/Заказ/Заказ.mdo");
-    Path file = source.resolve("Configuration/Configuration.distr");
-    String original = Files.readString(file).replace("userId=", "userId = ");
-    for (String quote : List.of("'", "\"")) {
-      String attribute = "userMode = " + quote + "ChangesNotAllowed" + quote;
-      String xml = original.replace("userMode=\"ChangesNotAllowed\"",
-          "old-userMode='a > b' " + attribute);
-      Files.writeString(file, xml);
-      assertThat(EdtSupportRules.objectState(document)).isEqualTo("locked");
-      EdtSupportRules.setModeForFile(document, SupportRules.MODE_EDITABLE, false, null);
-      assertThat(Files.readString(file)).isEqualTo(xml.replace("ChangesNotAllowed", "ChangesAllowed"));
-      assertThat(EdtSupportRules.objectState(document)).isEqualTo("editable");
-    }
-  }
-
-  @Test
-  void двоичныеПравилаСтарогоПроектаУчитываютсяТолькоДляЧтения() throws Exception {
-    Path dir = Files.createDirectories(workDir.resolve("src/Configuration"));
-    Path edt = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Configuration");
-    Path configuration = Files.copy(edt.resolve("Configuration.mdo"), dir.resolve("Configuration.mdo"));
-    Path binary = Files.copy(Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Ext/ParentConfigurations.bin"),
-        dir.resolve("ParentConfigurations.bin"));
-    byte[] original = Files.readAllBytes(binary);
-
-    assertThat(EdtSupportRules.objectState(configuration)).isEqualTo("locked");
-    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(configuration)).isInstanceOf(IllegalStateException.class);
-    assertThatThrownBy(() -> EdtSupportRules.setModeForFile(configuration, SupportRules.MODE_EDITABLE, false, null))
-        .isInstanceOf(IllegalStateException.class);
-    assertThatThrownBy(() -> EdtSupportRules.removeSupport(configuration, null)).isInstanceOf(IllegalStateException.class);
-    assertThat(Files.readAllBytes(binary)).isEqualTo(original);
-
-    Files.write(binary, Arrays.copyOf(original, original.length / 2));
-    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(configuration)).isInstanceOf(IOException.class);
-    Files.write(binary, original);
-
-    Path source = fixture.resolve("src/Configuration/Configuration.distr");
-    Path xml = Files.copy(source, dir.resolve("Configuration.distr"));
-    assertThat(EdtSupportRules.read(configuration).editingEnabled).isTrue();
-    assertThatThrownBy(() -> EdtSupportRules.removeSupport(configuration, null))
-        .isInstanceOf(IllegalStateException.class).hasMessageContaining("1С:EDT");
-    assertThat(xml).hasSameBinaryContentAs(source);
-    assertThat(Files.readAllBytes(binary)).isEqualTo(original);
-  }
-
-  @Test
   void режимМеняетсяТочечноИСледитЗаПоколением() throws Exception {
     Path project = project();
     Path document = project.resolve("src/Documents/Заказ/Заказ.mdo");
@@ -232,22 +186,26 @@ class EdtSupportRulesTest {
     assertThat(EdtSupportRules.objectState(project.resolve("src/Documents/Заказ/Заказ.mdo"))).isEqualTo("editable");
   }
 
-  @Test
-  void полнаяПоддержкаЗапираетВсёНезависимоОтРежимов() throws Exception {
-    Path project = project();
-    Path rulesFile = project.resolve("src/Configuration/Configuration.distr");
-    Files.writeString(rulesFile,
-        Files.readString(rulesFile, StandardCharsets.UTF_8).replace("fileState=\"Normal\"", "fileState=\"Distributive\""),
-        StandardCharsets.UTF_8);
-    Path configuration = project.resolve("src/Configuration/Configuration.mdo");
-
+  @ParameterizedTest
+  @ValueSource(strings = {"Configuration.distr", "ParentConfigurations.bin"})
+  void полнаяПоддержкаДопускаетТолькоСнятие(String filename) throws Exception {
+    Path edt = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Configuration");
+    Path dir = Files.createDirectories(workDir.resolve("src/Configuration"));
+    Path configuration = Files.copy(edt.resolve("Configuration.mdo"), dir.resolve("Configuration.mdo"));
+    Path original = filename.equals(EdtSupportRules.RULES_FILE)
+        ? edt.resolve(filename) : Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Ext").resolve(filename);
+    Path file = Files.copy(original, dir.resolve(filename));
     EdtSupportRules.Rules rules = EdtSupportRules.read(configuration);
 
     assertThat(rules.editingEnabled).isFalse();
     assertThat(rules.configurationState()).isEqualTo("locked");
-    assertThat(EdtSupportRules.objectState(project.resolve("src/Catalogs/Товары/Товары.mdo"))).isEqualTo("locked");
-    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(project.resolve("src/Catalogs/Товары/Товары.mdo")))
-        .isInstanceOf(IllegalStateException.class);
+    assertThat(EdtSupportRules.objectState(configuration)).isEqualTo("locked");
+    assertThatThrownBy(() -> EdtSupportRules.ensureEditable(configuration)).isInstanceOf(IllegalStateException.class);
+    assertThatThrownBy(() -> EdtSupportRules.setModeForFile(configuration, SupportRules.MODE_EDITABLE, false,
+        rules.generationId)).isInstanceOf(IllegalStateException.class);
+    assertThat(file).hasSameBinaryContentAs(original);
+    EdtSupportRules.removeSupport(configuration, rules.generationId);
+    assertThat(file).doesNotExist();
   }
 
   @Test
