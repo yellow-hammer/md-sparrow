@@ -95,6 +95,7 @@ public final class MdObjectStructureRead {
     new KindDef("documentNumerator", "getDocumentNumerator"),
     new KindDef("sequence", "getSequence"),
     new KindDef("externalDataSource", "getExternalDataSource"),
+    new KindDef("table", "getTable"),
     new KindDef("role", "getRole")
   );
 
@@ -110,7 +111,18 @@ public final class MdObjectStructureRead {
       throw new IllegalArgumentException("expected JAXBElement root");
     }
     return ConfigurationLanguage.with(objectXml, () -> {
-      MdObjectStructureDto dto = readFromRoot(je);
+      Path directory = objectXml.toAbsolutePath().getParent();
+      MdObjectStructureDto source = null;
+      if (directory.endsWith("Tables") && invokeNoArgOrNull(je.getValue(), "getTable") != null) {
+        // После переименования источника порождённые типы таблицы ещё содержат старое имя.
+        Path owner = directory.getParent();
+        source = read(owner.resolveSibling(owner.getFileName() + ".xml"), version);
+      }
+      MdObjectStructureDto dto = readFromRoot(je, source);
+      if (source != null && (!objectXml.getFileName().toString().equals(dto.internalName + ".xml")
+          || !source.tables.contains(dto.internalName))) {
+        throw new IllegalArgumentException("Неизвестная таблица внешнего источника: " + objectXml);
+      }
       fillChildContent(dto, objectXml);
       return dto;
     });
@@ -121,10 +133,10 @@ public final class MdObjectStructureRead {
     if (!(root instanceof JAXBElement<?> je)) {
       throw new IllegalArgumentException("expected JAXBElement root");
     }
-    return readFromRoot(je);
+    return readFromRoot(je, null);
   }
 
-  private static MdObjectStructureDto readFromRoot(JAXBElement<?> je) {
+  private static MdObjectStructureDto readFromRoot(JAXBElement<?> je, MdObjectStructureDto source) {
     Object metaDataObject = je.getValue();
     KindHandle handle = resolveKind(metaDataObject);
     if (handle == null) {
@@ -142,6 +154,13 @@ public final class MdObjectStructureRead {
     Object childObjects = invokeNoArgOrNull(handle.objectNode, "getChildObjects");
     if (childObjects == null) {
       return dto;
+    }
+
+    if ("table".equals(dto.kind)) {
+      var fields = listOrEmpty(invokeNoArgOrNull(childObjects, "getField"));
+      String dataSource = source == null ? tableDataSource(handle.objectNode, dto.internalName)
+          : "ExternalDataSource." + source.internalName;
+      dto.setTableFields(dataSource, fields.stream().map(MdObjectStructureRead::readNamedNode).toList());
     }
 
     List<Object> attributes = listOrEmpty(invokeNoArgOrNull(childObjects, "getAttribute"));
@@ -203,6 +222,21 @@ public final class MdObjectStructureRead {
     dto.cubes.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getCube"))));
     dto.functions.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getFunction"))));
     return dto;
+  }
+
+  /** У отдельного XML без описания источника его имя доступно только в порождённых типах. */
+  private static String tableDataSource(Object table, String name) {
+    Object info = invokeNoArgOrNull(table, "getInternalInfo");
+    if (info == null) {
+      return "";
+    }
+    for (Object type : listOrEmpty(invokeNoArgOrNull(info, "getGeneratedType"))) {
+      String[] parts = safeString(invokeNoArgOrNull(type, "getName")).split("[.]");
+      if (parts.length == 3 && parts[0].startsWith("ExternalDataSourceTable") && parts[2].equals(name)) {
+        return "ExternalDataSource." + parts[1];
+      }
+    }
+    return "";
   }
 
   /**
