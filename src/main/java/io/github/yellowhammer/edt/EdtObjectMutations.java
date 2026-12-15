@@ -25,6 +25,7 @@ import static io.github.yellowhammer.edt.EdtXmlText.escape;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -38,6 +39,7 @@ import javax.xml.stream.XMLStreamException;
 
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.UiLabels;
+import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 
 /**
@@ -81,6 +83,19 @@ public final class EdtObjectMutations {
       String objectType,
       String oldName,
       String newName) throws IOException {
+    if ("ExternalDataSource".equals(objectType) && objectMdo.getFileSystem() == FileSystems.getDefault()) {
+      // Вне CLI источник и его таблицы тоже должны измениться вместе.
+      try (WriteSession session = WriteSession.open()) {
+        renameObject(session.path(configurationMdo), session.path(objectMdo), objectType, oldName, newName);
+        session.publish();
+      }
+      return;
+    }
+    renameObject(configurationMdo, objectMdo, objectType, oldName, newName);
+  }
+
+  private static void renameObject(Path configurationMdo, Path objectMdo, String objectType,
+      String oldName, String newName) throws IOException {
     requireNewName(newName);
     Located object = locate(configurationMdo, objectMdo, objectType, oldName);
     if (oldName.equals(newName)) {
@@ -94,11 +109,42 @@ public final class EdtObjectMutations {
     // Всё новое собирается до первой записи: отказ посреди правки оставил бы
     // проект наполовину переименованным
     String configuration = object.replaced(reference(objectType, newName));
-    String description = renamed(Files.readString(objectMdo, StandardCharsets.UTF_8), objectType, oldName, newName);
+    String original = Files.readString(objectMdo, StandardCharsets.UTF_8);
+    String description = renamed(original, objectType, oldName, newName);
+    if ("ExternalDataSource".equals(objectType)) {
+      renameTableParents(objectDir, original, oldName, newName);
+    }
     Files.writeString(objectMdo, description, StandardCharsets.UTF_8);
     Files.move(objectMdo, objectDir.resolve(newName + ".mdo"));
     Files.move(objectDir, targetDir);
     Files.writeString(configurationMdo, configuration, StandardCharsets.UTF_8);
+  }
+
+  /** Для экспорта EDT нужна обратная ссылка в каждой таблице из состава источника. */
+  private static void renameTableParents(Path directory, String source, String oldName, String newName)
+      throws IOException {
+    String oldRef = reference("ExternalDataSource", oldName);
+    String prefix = oldRef + ".Table.";
+    try {
+      for (Region table : EdtObjectRegions.properties(source, "tables")) {
+        String value = EdtObjectRegions.text(source, table).trim();
+        if (!value.startsWith(prefix)) {
+          continue;
+        }
+        String name = value.substring(prefix.length());
+        CatalogNameConstraints.check(name);
+        Path file = directory.resolve("Tables").resolve(name).resolve(name + ".mdo");
+        String xml = Files.readString(file, StandardCharsets.UTF_8);
+        Region parent = EdtObjectRegions.property(xml, "parentDataSource");
+        if (parent.found() && oldRef.equals(EdtObjectRegions.text(xml, parent).trim())) {
+          int start = xml.indexOf(oldRef, parent.start());
+          Files.writeString(file, xml.substring(0, start) + reference("ExternalDataSource", newName)
+              + xml.substring(start + oldRef.length()), StandardCharsets.UTF_8);
+        }
+      }
+    } catch (XMLStreamException error) {
+      throw new IOException("Не удалось разобрать таблицы внешнего источника " + oldName, error);
+    }
   }
 
   /**
