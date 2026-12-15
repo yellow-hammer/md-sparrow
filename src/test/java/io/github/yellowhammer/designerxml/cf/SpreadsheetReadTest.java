@@ -71,6 +71,7 @@ class SpreadsheetReadTest {
     SpreadsheetRead.setCellText(file, 2, 3, "Номер", true);
 
     Map<String, Object> sheet = SpreadsheetRead.read(file, SchemaVersion.V2_10);
+    assertThat(sheet).containsEntry("defaultFormatIndex", 2);
     assertThat(cellText(sheet, 2, 0)).isEqualTo("Первая\nВторая");
     assertThat(parameter(sheet, 2, 3)).isEqualTo("Номер");
     String xml = Files.readString(file);
