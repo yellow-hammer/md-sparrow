@@ -21,9 +21,12 @@
  */
 package io.github.yellowhammer.designerxml.cf;
 
+import io.github.yellowhammer.designerxml.staging.WriteSession;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -64,6 +67,18 @@ public final class CfMdObjectMutations {
     String oldName,
     String newName
   ) throws IOException {
+    if (objectXml.getFileSystem() != FileSystems.getDefault()) {
+      renameInSession(configurationXml, objectXml, xmlTag, oldName, newName);
+      return;
+    }
+    try (var session = WriteSession.open()) {
+      renameInSession(session.path(configurationXml.toAbsolutePath()), session.path(objectXml), xmlTag, oldName, newName);
+      session.publish();
+    }
+  }
+
+  private static void renameInSession(Path configurationXml, Path objectXml, String xmlTag, String oldName,
+                                      String newName) throws IOException {
     validateInputs(configurationXml, objectXml, xmlTag, oldName);
     CatalogNameConstraints.check(newName);
     if (oldName.equals(newName)) {
