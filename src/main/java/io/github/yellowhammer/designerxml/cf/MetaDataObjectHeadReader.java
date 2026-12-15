@@ -25,9 +25,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
-/** Чтение версии формата из корневого элемента выгрузки. */
+/** Версия формата и собственные реквизиты описания объекта. */
 public final class MetaDataObjectHeadReader {
 
   private MetaDataObjectHeadReader() {
@@ -35,16 +37,23 @@ public final class MetaDataObjectHeadReader {
 
   /** Значение атрибута version в описании объекта метаданных. */
   public static String readMetaDataObjectVersion(Path file) throws IOException {
-    return readVersion(file, false);
+    return read(file, false, false).version();
   }
 
   /** Флаг версии описания или управляемой формы. Форма без версии наследует формат проекта. */
   public static String readFileSchemaFlag(Path file) throws IOException {
-    String version = readVersion(file, true);
+    String version = read(file, true, false).version();
     return version.isEmpty() ? "" : toSchemaVersionFlag(version);
   }
 
-  private static String readVersion(Path file, boolean allowForm) throws IOException {
+  record Header(String version, String type, String name, String uuid) {
+  }
+
+  static Header readObject(Path file) throws IOException {
+    return read(file, false, true);
+  }
+
+  private static Header read(Path file, boolean allowForm, boolean withObject) throws IOException {
     var factory = XMLInputFactory.newFactory();
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
@@ -59,18 +68,47 @@ public final class MetaDataObjectHeadReader {
         }
         String version = reader.getAttributeValue(null, "version");
         if (version == null && form) {
-          return "";
+          return new Header("", null, null, null);
         }
         if (version == null || version.isBlank()) {
           throw new IOException("В начале файла нет атрибута version у " + root + ".");
         }
-        return version.trim();
+        if (!withObject || reader.nextTag() != XMLStreamConstants.START_ELEMENT) {
+          return new Header(version.trim(), null, null, null);
+        }
+        String type = reader.getLocalName();
+        String uuid = reader.getAttributeValue(null, "uuid");
+        return new Header(version.trim(), type, objectName(reader), uuid);
       } finally {
         reader.close();
       }
     } catch (XMLStreamException error) {
       throw new IOException("Не удалось прочитать формат файла " + file, error);
     }
+  }
+
+  /** Только собственное Properties/Name, без имён типов из InternalInfo и подчинённых объектов. */
+  private static String objectName(XMLStreamReader reader) throws XMLStreamException {
+    int depth = 0;
+    boolean properties = false;
+    while (reader.hasNext()) {
+      int event = reader.next();
+      if (event == XMLStreamConstants.START_ELEMENT) {
+        String tag = reader.getLocalName();
+        if (depth == 0) {
+          if ("ChildObjects".equals(tag)) {
+            break;
+          }
+          properties = "Properties".equals(tag);
+        } else if (depth == 1 && properties && "Name".equals(tag)) {
+          return reader.getElementText().trim();
+        }
+        depth++;
+      } else if (event == XMLStreamConstants.END_ELEMENT && --depth < 0) {
+        break;
+      }
+    }
+    return "";
   }
 
   /**
