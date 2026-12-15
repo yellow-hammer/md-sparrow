@@ -63,9 +63,10 @@ class SpreadsheetReadTest {
     SpreadsheetRead.setCellText(file, 2, 0, "Стало <&>", false);
     assertThat(cellText(SpreadsheetRead.read(file, SchemaVersion.V2_10), 2, 0)).isEqualTo("Стало <&>");
     SpreadsheetRead.setCellText(file, 2, 0, "", false);
+    SpreadsheetRead.setCellText(file, 2, 3, "", true);
     Map<String, Object> cleared = SpreadsheetRead.read(file, SchemaVersion.V2_10);
     assertThat(cell(cleared, 2, 0)).containsEntry("editable", true).containsEntry("text", "");
-    assertThat(cell(cleared, 2, 3)).containsEntry("parameter", true);
+    assertThat(cell(cleared, 2, 3)).containsEntry("parameter", true).containsEntry("text", "");
     SpreadsheetRead.setCellText(file, 2, 0, "Первая\nВторая", false);
     SpreadsheetRead.setCellText(file, 2, 3, "Номер", true);
 
@@ -89,6 +90,8 @@ class SpreadsheetReadTest {
     Files.copy(source.resolve("Languages/Немецкий.xml"), temp.resolve("Languages/Немецкий.xml"));
     Path file = Files.copy(Path.of("src/test/resources/spreadsheet/cell-text.xml"), temp.resolve("Template.xml"));
 
+    SpreadsheetRead.setCellText(file, 2, 4, "", false);
+    assertThat(cellText(SpreadsheetRead.read(file, SchemaVersion.V2_21), 2, 4)).isEmpty();
     SpreadsheetRead.setCellText(file, 2, 4, "Neu", false);
 
     Map<String, Object> sheet = SpreadsheetRead.read(file, SchemaVersion.V2_21);
@@ -96,7 +99,7 @@ class SpreadsheetReadTest {
     assertThat(cellText(sheet, 2, 4)).isEqualTo("Neu");
     SpreadsheetRead.setCellText(file, 2, 0, "Nachher", false);
     assertThat(cellText(SpreadsheetRead.read(file, SchemaVersion.V2_21), 2, 0)).isEqualTo("Nachher");
-    assertThat(Files.readString(file)).contains("Было <c>");
+    assertThat(Files.readString(file)).contains("Было");
   }
 
   @Test

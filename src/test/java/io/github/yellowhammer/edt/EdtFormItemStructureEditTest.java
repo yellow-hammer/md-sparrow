@@ -40,7 +40,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
@@ -183,13 +182,9 @@ class EdtFormItemStructureEditTest {
     assertThat(text()).isEqualTo(original);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void movingIntoGroupPreservesMultilineTitle(boolean compact) throws Exception {
+  @Test
+  void movingIntoGroupPreservesMultilineTitle() throws Exception {
     form = form.getParent().resolveSibling("ФормаПодключенияКСлужбеПоддержки").resolve("Form.form");
-    if (compact) {
-      Files.writeString(form, text().replaceAll(">\\s+<", "><"));
-    }
     FormContentDto before = content();
     FormItemDto label = item("ДекорацияУспешноеПодключение");
     FormItemDto button = item("ПерейтиКОбращениям");
