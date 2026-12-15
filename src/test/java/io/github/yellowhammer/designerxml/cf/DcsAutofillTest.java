@@ -30,6 +30,8 @@ import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import io.github.yellowhammer.designerxml.cli.DesignerXmlCli;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
@@ -113,6 +115,10 @@ class DcsAutofillTest {
     // путь из одного сегмента - сам сегмент; английский текст - по тем же правилам
     assertThat(DcsQueryModel.parseSelection("SELECT Code, T.Owner.Description FROM Catalog.Items AS T").fields())
       .extracting(DcsQueryModel.Field::name).containsExactly("Code", "OwnerDescription");
+    assertThat(DcsQueryModel.parseSelection("ВЫБРАТЬ Код ИЗ Справочник.Товары КАК Код").fields())
+      .extracting(DcsQueryModel.Field::name).containsExactly("Код");
+    assertThat(DcsQueryModel.parseSelection("ВЫБРАТЬ Н.Код, Ссылка.Код ИЗ Справочник.Товары КАК Н").fields())
+      .extracting(DcsQueryModel.Field::name).containsExactly("Код", "СсылкаКод");
   }
 
   @Test
@@ -402,6 +408,66 @@ class DcsAutofillTest {
     DcsEdit.removeField(invoice, SchemaVersion.V2_20, "НаборДанных1", "Итоги.СуммаОплаты");
     assertThat(DcsEdit.autofillFields(invoice, SchemaVersion.V2_20, "НаборДанных1").get("added"))
       .isEqualTo(List.of("СУММАОПЛАТЫ"));
+  }
+
+  @Test
+  void autofillReservesExplicitAliasForDuplicateColumn() throws Exception {
+    Path root = Ssl31SubmodulePaths.projectRoot().resolve("src/cf");
+    Path files = root.resolve("Reports/_ДемоФайлы/Templates/ОсновнаяСхемаКомпоновкиДанных/Ext/Template.xml");
+    Files.copy(root.resolve("Configuration.xml"), tempDir.resolve("Configuration.xml"));
+    Files.createDirectories(tempDir.resolve("Catalogs"));
+    Files.copy(root.resolve("Catalogs/Файлы.xml"), tempDir.resolve("Catalogs/Файлы.xml"));
+    String query = XmlLines.children(Files.readString(files),
+        List.of("DataCompositionSchema", "nestedSchema", "schema", "nestedSchema", "schema"))
+      .stream().filter(node -> "dataSet".equals(node.name())).findFirst().orElseThrow().leaves().get("query");
+    Path dcs = copySchema(LINKED_SCHEMA);
+    DcsRead.setQuery(dcs, SchemaVersion.V2_20, "ОсновнойЗапрос", query);
+    Map<String, Object> answer = DcsEdit.autofillFields(dcs, SchemaVersion.V2_20, "ОсновнойЗапрос");
+
+    assertThat((List<?>) answer.get("added")).extracting(Object::toString)
+      .containsSubsequence("ДатаСоздания", "ДатаСоздания1");
+    byte[] filled = Files.readAllBytes(dcs);
+    assertThat(DcsEdit.autofillFields(dcs, SchemaVersion.V2_20, "ОсновнойЗапрос").get("added"))
+      .isEqualTo(List.of());
+    assertThat(Files.readAllBytes(dcs)).isEqualTo(filled);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void autofillUsesTabularSectionPathForSingleColumnAndSelection(boolean edt) throws Exception {
+    Path root = edt ? Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src")
+      : Ssl31SubmodulePaths.projectRoot().resolve("src/cf");
+    String document = "Documents/_ДемоСчетНаОплатуПокупателю";
+    String template = document + "/Templates/ДанныеПечати/" + (edt ? "Template.dcs" : "Ext/Template.xml");
+    for (String path : List.of(edt ? "Configuration/Configuration.mdo" : "Configuration.xml",
+        document + (edt ? "/_ДемоСчетНаОплатуПокупателю.mdo" : ".xml"), template)) {
+      Files.createDirectories(tempDir.resolve(path).getParent());
+      Files.copy(root.resolve(path), tempDir.resolve(path));
+    }
+    Path dcs = tempDir.resolve(template);
+    String set = "НаборДанных1";
+    String query = rows(DcsRead.info(dcs, SchemaVersion.V2_20), "dataSets").getFirst().get("query").toString();
+    String single = query.replaceFirst("(?s)Товары\\.\\(.*?\\) КАК Товары", "Товары.Номенклатура");
+    assertThat(single).isNotEqualTo(query);
+    for (String selection : List.of(single, query,
+        single.replace("_ДемоСчетНаОплатуПокупателю", "_демосчетнаоплатупокупателю"))) {
+      DcsRead.setQuery(dcs, SchemaVersion.V2_20, set, selection);
+      DcsEdit.removeField(dcs, SchemaVersion.V2_20, set, "Товары.Номенклатура");
+      assertThat(DcsEdit.autofillFields(dcs, SchemaVersion.V2_20, set).get("added"))
+        .isEqualTo(List.of("Товары.Номенклатура"));
+    }
+    DcsRead.setQuery(dcs, SchemaVersion.V2_20, set,
+      "ВЫБРАТЬ С.Товары.(Ссылка.Номер КАК Номер, Ссылка.Номер) ИЗ Документ._ДемоСчетНаОплатуПокупателю КАК С");
+    assertThat(DcsEdit.autofillFields(dcs, SchemaVersion.V2_20, set).get("added"))
+      .isEqualTo(List.of("Товары.Номер", "Товары.Номер1"));
+    DcsRead.setQuery(dcs, SchemaVersion.V2_20, set, single);
+    Files.delete(tempDir.resolve(document + (edt ? "/_ДемоСчетНаОплатуПокупателю.mdo" : ".xml")));
+    DcsEdit.removeField(dcs, SchemaVersion.V2_20, set, "Товары.Номенклатура");
+    byte[] before = Files.readAllBytes(dcs);
+    var result = DcsEdit.autofillFields(dcs, SchemaVersion.V2_20, set);
+    assertThat(result.get("added")).isEqualTo(List.of());
+    assertThat(result.get("skipped").toString()).contains("Товары.Номенклатура", "описанию источника");
+    assertThat(Files.readAllBytes(dcs)).isEqualTo(before);
   }
 
   @Test

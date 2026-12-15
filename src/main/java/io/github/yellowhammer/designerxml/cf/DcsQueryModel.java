@@ -21,15 +21,21 @@
  */
 package io.github.yellowhammer.designerxml.cf;
 
+import io.github.yellowhammer.designerxml.SchemaVersion;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Source;
 import org.graalvm.polyglot.Value;
+import org.graalvm.polyglot.proxy.ProxyExecutable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URL;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /** Модель запроса 1С, общая для CLI и конструктора в редакторе СКД. */
 final class DcsQueryModel {
@@ -46,8 +52,16 @@ final class DcsQueryModel {
   record Selection(List<Field> fields, List<Skipped> skipped) {
   }
 
-  static synchronized Selection parseSelection(String query) {
-    Value selection = Script.API.invokeMember("autofillSelection", query);
+  static Selection parseSelection(String query) {
+    return parseSelection(query, null, null);
+  }
+
+  static synchronized Selection parseSelection(String query, Path templateXml, SchemaVersion version) {
+    Map<String, Optional<List<String>>> sections = new HashMap<>();
+    ProxyExecutable isSection = args -> sections.computeIfAbsent(args[0].asString(),
+        table -> MdQueryTables.tabularSectionNames(templateXml, version, table))
+      .map(names -> names.stream().anyMatch(args[1].asString()::equalsIgnoreCase)).orElse(null);
+    Value selection = Script.API.invokeMember("autofillSelection", query, templateXml == null ? null : isSection);
     Value error = selection.getMember("error");
     if (error != null) {
       throw new IllegalArgumentException(error.asString());
