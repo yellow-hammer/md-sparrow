@@ -36,18 +36,19 @@ class SubsystemCommandInterfaceFileTest {
   @TempDir Path tempDir;
 
   @Test
-  void contentCommandsFollowMemberKinds() {
-    java.util.List<String> commands = SubsystemCommandInterfaceFile.contentCommands(java.util.List.of(
-      "Catalog.Товары",
-      "Report.Продажи",
-      "CommonCommand.ОткрытьНастройки",
-      "Constant.ОсновнаяВалюта",
-      "InformationRegister.Курсы"));
-    assertThat(commands).containsExactly(
-      "Catalog.Товары.StandardCommand.OpenList",
-      "Report.Продажи.StandardCommand.Open",
-      "CommonCommand.ОткрытьНастройки",
-      "InformationRegister.Курсы.StandardCommand.OpenList");
+  void contentCommandsRespectObjectFlagsOnlyInProject() throws Exception {
+    Path source = Ssl31SubmodulePaths.projectRoot()
+      .resolve("src/cf/Subsystems/_ДемоИнтегрируемыеПодсистемыПродолжение/Subsystems/_ДемоПечать.xml");
+    Path detached = Files.copy(source, tempDir.resolve(source.getFileName()));
+    var refs = MdObjectPropertiesEdit.readDto(source, SchemaVersion.V2_20).contentRefs;
+
+    assertThat(SubsystemCommandInterfaceFile.contentCommands(source, refs)).containsExactly(
+      "InformationRegister.ПользовательскиеМакетыПечати.StandardCommand.OpenList",
+      "CommonCommand.МакетыФайловВыгрузки");
+    assertThat(SubsystemCommandInterfaceFile.contentCommands(detached, refs)).containsExactly(
+      "DataProcessor._ДемоПечатнаяФорма.StandardCommand.Open",
+      "InformationRegister.ПользовательскиеМакетыПечати.StandardCommand.OpenList",
+      "CommonCommand.МакетыФайловВыгрузки");
   }
 
   @Test
