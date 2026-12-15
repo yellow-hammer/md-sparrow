@@ -370,27 +370,23 @@ public final class SubsystemCommandInterfaceFile {
   private static final List<String> OPEN_KINDS = List.of("Report", "DataProcessor", "CommonForm");
 
   /**
-   * Стандартные команды объектов состава подсистемы: их конфигуратор показывает в
-   * командном интерфейсе и без записей в файле настроек. Ссылки видов без
-   * стандартной команды пропускаются.
+   * Команды, которые конфигуратор показывает по составу подсистемы даже без файла настроек.
+   * В проекте учитывается флаг стандартных команд объекта. Для отдельного файла
+   * подсистемы команды определяются по виду объекта.
+   *
+   * @param subsystem файл подсистемы в выгрузке конфигуратора или проекте EDT
+   * @param contentRefs ссылки на объекты состава подсистемы
+   * @return общие и стандартные команды в порядке ссылок
    */
-  public static List<String> contentCommands(List<String> contentRefs) {
-    return contentCommands(null, contentRefs);
-  }
-
-  /** В проекте учитываем флаг объекта. Для отдельного файла остаётся подбор по виду. */
   public static List<String> contentCommands(Path subsystem, List<String> contentRefs) {
     boolean edt = EdtLayout.isObjectFile(subsystem);
-    Path root = subsystem == null ? null : subsystem.toAbsolutePath().normalize().getParent();
+    Path root = subsystem.toAbsolutePath().normalize().getParent();
     String configuration = edt ? EdtLayout.CONFIGURATION_MDO : CfLayout.CONFIGURATION_XML;
     while (root != null && !Files.isRegularFile(root.resolve(configuration))) {
       root = root.getParent();
     }
     List<String> out = new ArrayList<>();
-    for (String ref : contentRefs == null ? List.<String>of() : contentRefs) {
-      if (ref == null) {
-        continue;
-      }
+    for (String ref : contentRefs) {
       int dot = ref.indexOf('.');
       if (dot <= 0) {
         continue;
