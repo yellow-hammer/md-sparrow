@@ -220,9 +220,7 @@ public final class EdtFormItemStructureEdit {
         return List.of();
       }
       Insertion at = insertion(form, parent, beforeId);
-      int from = EdtObjectRegions.lineStart(form.xml, node.start);
-      String block = reindent(form.xml.substring(from, lineEnd(form.xml, node.end)),
-          at.indent.length() - indent(form.xml, node.start).length());
+      String block = FormItemStructureEdit.movedBlock(form.xml, node.start, node.end, at.indent);
       return List.of(removal(form.xml, node), new Edit(at.at, at.at, block));
     }, updated -> requireItem(updated, itemId));
   }
@@ -555,15 +553,15 @@ public final class EdtFormItemStructureEdit {
     String xml = form.xml;
     boolean before = beforeId != null && !beforeId.isBlank();
     if (!parent.items.isEmpty()) {
-      String indent = indent(xml, parent.items.get(0).start);
+      String indent = indent(xml, parent.items.getFirst().start);
       if (before) {
         EdtFormTree.Node sibling = parent.items.stream()
             .filter(item -> beforeId.trim().equals(item.id))
             .findFirst()
             .orElseThrow(() -> new IllegalArgumentException("У владельца нет элемента с номером " + beforeId + "."));
-        return new Insertion(EdtObjectRegions.lineStart(xml, sibling.start), indent);
+        return new Insertion(FormItemStructureEdit.lineStart(xml, sibling.start), indent);
       }
-      return new Insertion(lineEnd(xml, parent.items.get(parent.items.size() - 1).end), indent);
+      return new Insertion(FormItemStructureEdit.lineEnd(xml, parent.items.getLast().end), indent);
     }
     if (before) {
       throw new IllegalArgumentException("У владельца нет вложенных элементов.");
@@ -577,7 +575,8 @@ public final class EdtFormItemStructureEdit {
 
   /** Строки элемента вместе с переводом строки за ним. */
   private static Edit removal(String xml, EdtFormTree.Node node) {
-    return new Edit(EdtObjectRegions.lineStart(xml, node.start), lineEnd(xml, node.end), "");
+    return new Edit(FormItemStructureEdit.lineStart(xml, node.start),
+        FormItemStructureEdit.lineEnd(xml, node.end), "");
   }
 
   /**
@@ -621,38 +620,8 @@ public final class EdtFormItemStructureEdit {
     return out.toString();
   }
 
-  private static int lineEnd(String xml, int offset) {
-    int newline = xml.indexOf('\n', offset);
-    return newline < 0 ? xml.length() : newline + 1;
-  }
-
   private static String indent(String xml, int offset) {
-    int start = EdtObjectRegions.lineStart(xml, offset);
-    int i = start;
-    while (i < xml.length() && xml.charAt(i) == ' ') {
-      i++;
-    }
-    return xml.substring(start, i);
-  }
-
-  /** Сдвигает каждую строку блока на {@code delta} пробелов. */
-  private static String reindent(String block, int delta) {
-    if (delta == 0) {
-      return block;
-    }
-    StringBuilder out = new StringBuilder();
-    for (String line : block.split("(?<=\n)")) {
-      if (delta > 0) {
-        out.append(" ".repeat(delta)).append(line);
-      } else {
-        int strip = 0;
-        while (strip < -delta && strip < line.length() && line.charAt(strip) == ' ') {
-          strip++;
-        }
-        out.append(line.substring(strip));
-      }
-    }
-    return out.toString();
+    return xml.substring(FormItemStructureEdit.lineStart(xml, offset), offset);
   }
 
   // ---------- новый элемент ----------

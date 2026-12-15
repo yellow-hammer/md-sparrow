@@ -216,6 +216,25 @@ final class XmlGranularPatch {
     return lines;
   }
 
+  /** Сдвигает только отступы между тегами. Перевод строки внутри значения принадлежит самому значению. */
+  static String reindent(String fragment, String from, String to) {
+    if (from.equals(to)) {
+      return fragment;
+    }
+    List<Token> parts = tokens(fragment);
+    StringBuilder out = new StringBuilder(fragment.length());
+    for (int i = 0; i < parts.size(); i++) {
+      Token token = parts.get(i);
+      String text = token.text();
+      if (!token.tag() && isLayoutWhitespace(text) && i > 0 && i + 1 < parts.size()
+          && parts.get(i - 1).tag() && parts.get(i + 1).tag() && !ownContent(parts.get(i - 1), parts.get(i + 1))) {
+        text = text.replace("\n" + from, "\n" + to);
+      }
+      out.append(text);
+    }
+    return out.toString();
+  }
+
   /** Пробелы с переводом строки: так выглядит только разметка между тегами. */
   private static boolean isLayoutWhitespace(String text) {
     boolean newline = false;

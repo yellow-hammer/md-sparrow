@@ -209,8 +209,7 @@ public final class FormItemStructureEdit {
         return List.of();
       }
       Insertion at = insertion(xml, tree, parent, beforeId);
-      int from = lineStart(xml, node.start);
-      String block = reindent(xml.substring(from, lineEnd(xml, node.end)), at.depth - indent(xml, node.start));
+      String block = movedBlock(xml, node.start, node.end, "\t".repeat(at.depth));
       return List.of(removal(xml, node), at.replacement(block));
     }, updated -> requireItem(updated, itemId));
   }
@@ -562,18 +561,24 @@ public final class FormItemStructureEdit {
     return new XmlGranularPatch.Replacement(lineStart(xml, node.start), lineEnd(xml, node.end), "");
   }
 
-  private static int lineStart(String xml, int offset) {
-    int i = offset;
-    while (i > 0 && xml.charAt(i - 1) != '\n') {
-      i--;
-    }
-    return i;
+  /**
+   * @param xml текст формы
+   * @param offset начало тега
+   * @return начало строки, если до тега только отступ, иначе начало самого тега
+   */
+  public static int lineStart(String xml, int offset) {
+    int start = xml.lastIndexOf('\n', offset - 1) + 1;
+    return xml.substring(start, offset).isBlank() ? start : offset;
   }
 
-  /** Смещение за переводом строки, которым кончается строка с {@code offset}. */
-  private static int lineEnd(String xml, int offset) {
+  /**
+   * @param xml текст формы
+   * @param offset смещение за тегом
+   * @return конец строки с переводом, если после тега нет другого содержимого
+   */
+  public static int lineEnd(String xml, int offset) {
     int newline = xml.indexOf('\n', offset);
-    return newline < 0 ? xml.length() : newline + 1;
+    return newline >= 0 && xml.substring(offset, newline).isBlank() ? newline + 1 : offset;
   }
 
   private static int indent(String xml, int offset) {
@@ -585,24 +590,18 @@ public final class FormItemStructureEdit {
     return i - start;
   }
 
-  /** Сдвигает каждую строку блока на {@code delta} табуляций. */
-  private static String reindent(String block, int delta) {
-    if (delta == 0) {
-      return block;
-    }
-    StringBuilder out = new StringBuilder();
-    for (String line : block.split("(?<=\n)")) {
-      if (delta > 0) {
-        out.append("\t".repeat(delta)).append(line);
-      } else {
-        int strip = 0;
-        while (strip < -delta && strip < line.length() && line.charAt(strip) == '\t') {
-          strip++;
-        }
-        out.append(line.substring(strip));
-      }
-    }
-    return out.toString();
+  /**
+   * Подготавливает строки элемента к переносу в форме Конфигуратора или EDT.
+   *
+   * @param xml текст формы
+   * @param start начало открывающего тега
+   * @param end смещение за закрывающим тегом
+   * @param indent отступ в новом контейнере
+   * @return блок с новым отступом и исходным текстом свойств
+   */
+  public static String movedBlock(String xml, int start, int end, String indent) {
+    String from = XmlGranularPatch.currentLineIndent(xml, start);
+    return indent + XmlGranularPatch.reindent(xml.substring(start, end), from, indent) + XmlLines.newline(xml);
   }
 
   // ---------- путь к данным ----------
