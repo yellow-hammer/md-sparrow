@@ -204,8 +204,12 @@ class ObjectRightsTest {
     edit.right = "View";
     RoleRightsFile.applyEdits(role, List.of(edit));
     ObjectRights.RoleDto updated = role(ObjectRights.read(catalog), "Кладовщик");
-    assertThat(updated.children.getFirst().rights).containsEntry("View", true).containsEntry("Edit", false);
+    assertThat(updated.children.getFirst().rights).containsExactly(Map.entry("Edit", false));
     assertThat(updated.granted).isEqualTo(role(goods, "Кладовщик").granted);
+
+    edit.value = false;
+    RoleRightsFile.applyEdits(role, List.of(edit));
+    assertThat(Files.readString(file)).isEqualTo(before);
   }
 
   @ParameterizedTest

@@ -163,15 +163,11 @@ public final class RoleRightsFile {
       throw new IllegalArgumentException("У роли нет файла прав: " + file);
     }
     RightsText source = new RightsText(Files.readString(file, StandardCharsets.UTF_8));
-    boolean byDefault = source.flag("setForNewObjects");
     if (flags != null) {
       for (String name : List.of("setForNewObjects", "setForAttributesByDefault", "independentRightsOfChildObjects")) {
         if (flags.get(name) != null) {
           source.setFlag(name, flags.get(name));
         }
-      }
-      if (flags.get("setForNewObjects") != null) {
-        byDefault = flags.get("setForNewObjects");
       }
     }
     Map<String, List<Edit>> byObject = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -195,12 +191,12 @@ public final class RoleRightsFile {
           throw new IllegalArgumentException("Объект не найден в составе конфигурации: " + entry.getKey());
         }
       }
-      editObject(source, object, entry.getValue(), byDefault);
+      editObject(source, object, entry.getValue(), flags);
     }
     Files.writeString(file, source.updated(), StandardCharsets.UTF_8);
   }
 
-  private static void editObject(RightsText source, String object, List<Edit> edits, boolean byDefault) {
+  private static void editObject(RightsText source, String object, List<Edit> edits, Map<String, Boolean> flags) {
     String[] path = object.split("\\.", -1);
     for (String part : path) {
       if (path.length % 2 != 0 || !IDENTIFIER.matcher(part).matches()) {
@@ -208,8 +204,9 @@ public final class RoleRightsFile {
       }
     }
     Map<String, Boolean> changes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-    if (path.length > 2) {
-      // Для подчинённых объектов известны только записанные права. Зависимости владельца к ним не относятся.
+    String tag = path[path.length - 2];
+    boolean attribute = "Attribute".equalsIgnoreCase(tag);
+    if (path.length > 2 && !attribute) {
       RightsText.Block block = source.block(object);
       for (Edit edit : edits) {
         String right = edit.right.trim();
@@ -218,19 +215,24 @@ public final class RoleRightsFile {
         }
         changes.put(right, edit.value);
       }
-      source.edit(object, changes, byDefault, List.of(), source::afterBlocks);
+      source.edit(object, changes, null, List.of(), source::afterBlocks);
       return;
     }
 
-    RoleRightsCatalog.Kind kind = RoleRightsCatalog.kind(path[0]);
+    if (attribute && (path.length == 2 || source.block(object) == null)) {
+      throw new IllegalArgumentException("Реквизит не найден в правах роли: " + object);
+    }
+    RoleRightsCatalog.Kind kind = RoleRightsCatalog.kind(tag);
     if (kind == null) {
-      throw new IllegalArgumentException("У объекта вида " + path[0] + " нет прав в ролях.");
+      throw new IllegalArgumentException("У объекта вида " + tag + " нет прав в ролях.");
     }
     for (Edit edit : edits) {
       String right = kind.rights().stream().filter(edit.right.trim()::equalsIgnoreCase).findFirst()
-        .orElseThrow(() -> new IllegalArgumentException("У объекта вида " + path[0] + " нет права " + edit.right + "."));
+        .orElseThrow(() -> new IllegalArgumentException("У объекта вида " + tag + " нет права " + edit.right + "."));
       kind.change(changes, right, edit.value);
     }
+    String flag = attribute ? "setForAttributesByDefault" : "setForNewObjects";
+    boolean byDefault = flags != null && flags.get(flag) != null ? flags.get(flag) : source.flag(flag);
     source.edit(object, changes, byDefault, kind.rights(), source::afterBlocks);
   }
 }
