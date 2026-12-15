@@ -135,13 +135,16 @@ class RoleRightsFileTest {
     Path roleXml = copyRestrictedRole();
     Path rights = RoleRightsFile.rightsPath(roleXml);
 
+    String before = Files.readString(rights).replace("\t", "    ");
+    Files.writeString(rights, before);
     RoleRightsFile.Edit grant = new RoleRightsFile.Edit();
-    grant.object = "Document.Заказ";
+    grant.object = RoleRightsFile.read(roleXml).objects.getFirst().name;
     grant.right = "Update";
     grant.value = true;
     RoleRightsFile.applyEdits(roleXml, List.of(grant));
 
     String text = Files.readString(rights);
+    assertThat(text).startsWith(before.substring(0, before.indexOf(grant.right)));
     assertThat(text).contains("#ПоЗначениям(\"Документ.Заказ\"");
     assertThat(text).contains("<restrictionTemplate>");
     RoleRightsFile.Dto after = RoleRightsFile.read(roleXml);
