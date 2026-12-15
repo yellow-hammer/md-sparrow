@@ -214,6 +214,40 @@ class ObjectRightsTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"cf", "edt"})
+  void attributeCanBeChangedAgainAfterItsLastExceptionWasRemoved(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path role = project.object("Roles", "Кладовщик");
+    String attribute = RoleRightsFile.read(role).objects.stream()
+      .map(item -> item.name).filter(name -> name.contains(".Attribute.")).findFirst().orElseThrow();
+    RoleRightsFile.Edit edit = new RoleRightsFile.Edit();
+    edit.object = attribute;
+    edit.right = "Edit";
+    edit.value = true;
+    RoleRightsFile.applyEdits(role, List.of(edit));
+    assertThat(RoleRightsFile.read(role).objects).extracting(item -> item.name).doesNotContain(attribute);
+    assertThat(RoleRightsFile.attributeNames(role)).containsExactly(attribute);
+
+    edit.object = attribute.toLowerCase(Locale.ROOT);
+    edit.right = "View";
+    edit.value = false;
+    RoleRightsFile.applyEdits(role, List.of(edit));
+    assertThat(RoleRightsFile.read(role).objects).filteredOn(item -> item.name.equals(attribute)).singleElement()
+      .satisfies(item -> {
+        assertThat(item.rights).extracting(right -> right.name).containsExactly("View", "Edit");
+        assertThat(item.rights).allMatch(right -> !right.value);
+      });
+
+    Path file = RoleRightsFile.rightsPath(role);
+    String before = Files.readString(file);
+    String other = ObjectRights.read(project.object("Catalogs", "Склады")).object;
+    edit.object = other + attribute.substring(attribute.indexOf(".Attribute."));
+    assertThatThrownBy(() -> RoleRightsFile.applyEdits(role, List.of(edit)))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(edit.object);
+    assertThat(Files.readString(file)).isEqualTo(before);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
   void grantingUpdateKeepsBothReadRestrictions(String format) throws Exception {
     Project project = copyFixture(format);
     Path catalog = project.object("Catalogs", "Товары");
