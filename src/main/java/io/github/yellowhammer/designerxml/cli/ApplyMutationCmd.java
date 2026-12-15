@@ -898,14 +898,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
         return "OK";
       }
       case "cf-spreadsheet-set-cell": {
-        java.util.Map<String, Object> cell = new Gson().fromJson(
-          p.req(p.payloadJson, "payloadJson"),
-          new com.google.gson.reflect.TypeToken<java.util.Map<String, Object>>() { }.getType());
-        int row = ((Number) cell.get("row")).intValue();
-        int column = ((Number) cell.get("column")).intValue();
-        String text = cell.get("text") == null ? "" : String.valueOf(cell.get("text"));
-        boolean parameter = Boolean.TRUE.equals(cell.get("parameter"));
-        SpreadsheetRead.setCellText(p.reqPath(p.objectXml, "objectXml"), row, column, text, parameter);
+        SpreadsheetRead.setCell(p.reqPath(p.objectXml, "objectXml"), parsePayload(p, SpreadsheetRead.Change.class));
         return "OK";
       }
       case "cf-dcs-set-query":
