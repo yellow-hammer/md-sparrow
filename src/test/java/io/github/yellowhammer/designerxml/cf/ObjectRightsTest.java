@@ -151,6 +151,20 @@ class ObjectRightsTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"cf", "edt"})
+  void deniedReadBlocksDependentDefaultRights(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path catalog = project.object("Catalogs", "Товары");
+    Path storekeeper = project.object("Roles", "Кладовщик");
+    ObjectRights.apply(catalog, List.of(edit("Кладовщик", "Read", false)));
+    RoleRightsFile.applyFlags(storekeeper, Map.of("setForNewObjects", true));
+
+    ObjectRights.RoleDto updated = role(ObjectRights.read(catalog), "Кладовщик");
+    assertThat(updated.granted).containsExactly("UpdateDataHistorySettings");
+    assertThat(updated.restrictions.get("Read")).hasSize(2);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
   void roleEditsFollowObjectDependencies(String format) throws Exception {
     Project project = copyFixture(format);
     Path catalog = project.object("Catalogs", "Товары");
