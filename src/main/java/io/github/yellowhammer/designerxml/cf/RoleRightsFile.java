@@ -21,6 +21,8 @@
  */
 package io.github.yellowhammer.designerxml.cf;
 
+import static io.github.yellowhammer.designerxml.cf.ObjectRights.declaredObjects;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 /**
  * Права роли: {@code Roles/<Имя>/Ext/Rights.xml}.
@@ -39,6 +42,8 @@ import java.util.TreeMap;
  * опустевший объект уходит целиком. Так же правит права {@link ObjectRights}.
  */
 public final class RoleRightsFile {
+
+  private static final Pattern IDENTIFIER = Pattern.compile("[\\p{L}_][\\p{L}\\p{Nd}_]*");
 
   private RoleRightsFile() {
   }
@@ -169,17 +174,63 @@ public final class RoleRightsFile {
         byDefault = flags.get("setForNewObjects");
       }
     }
-    Map<String, Map<String, Boolean>> byObject = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    Map<String, List<Edit>> byObject = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     for (Edit edit : edits == null ? List.<Edit>of() : edits) {
       if (edit == null || edit.object == null || edit.right == null) {
-        continue;
+        throw new IllegalArgumentException("Для изменения права нужны объект и имя права.");
       }
-      byObject.computeIfAbsent(edit.object.trim(), key -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER))
-        .put(edit.right.trim(), edit.value);
+      byObject.computeIfAbsent(edit.object.trim(), key -> new ArrayList<>()).add(edit);
     }
+    // Отдельный файл роли можно править без конфигурации. В проекте имя нового блока берём из состава.
+    Path configuration = ConfigurationLanguage.configurationFileOf(roleXml);
+    Map<String, String> declared = null;
     for (var entry : byObject.entrySet()) {
-      source.edit(entry.getKey(), entry.getValue(), byDefault, List.of(), source::afterBlocks);
+      String object = entry.getKey();
+      if (configuration != null && source.block(object) == null) {
+        if (declared == null) {
+          declared = declaredObjects(configuration);
+        }
+        object = declared.get(object);
+        if (object == null) {
+          throw new IllegalArgumentException("Объект не найден в составе конфигурации: " + entry.getKey());
+        }
+      }
+      editObject(source, object, entry.getValue(), byDefault);
     }
     Files.writeString(file, source.updated(), StandardCharsets.UTF_8);
+  }
+
+  private static void editObject(RightsText source, String object, List<Edit> edits, boolean byDefault) {
+    String[] path = object.split("\\.", -1);
+    for (String part : path) {
+      if (path.length % 2 != 0 || !IDENTIFIER.matcher(part).matches()) {
+        throw new IllegalArgumentException("Некорректное имя объекта в правах роли: " + object);
+      }
+    }
+    Map<String, Boolean> changes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    if (path.length > 2) {
+      // Для подчинённых объектов известны только записанные права. Зависимости владельца к ним не относятся.
+      RightsText.Block block = source.block(object);
+      for (Edit edit : edits) {
+        String right = edit.right.trim();
+        if (block == null || block.rights().stream().noneMatch(item -> item.name().equalsIgnoreCase(right))) {
+          throw new IllegalArgumentException("У подчинённого объекта " + object + " не найдено право " + right + ".");
+        }
+        changes.put(right, edit.value);
+      }
+      source.edit(object, changes, byDefault, List.of(), source::afterBlocks);
+      return;
+    }
+
+    RoleRightsCatalog.Kind kind = RoleRightsCatalog.kind(path[0]);
+    if (kind == null) {
+      throw new IllegalArgumentException("У объекта вида " + path[0] + " нет прав в ролях.");
+    }
+    for (Edit edit : edits) {
+      String right = kind.rights().stream().filter(edit.right.trim()::equalsIgnoreCase).findFirst()
+        .orElseThrow(() -> new IllegalArgumentException("У объекта вида " + path[0] + " нет права " + edit.right + "."));
+      kind.change(changes, right, edit.value);
+    }
+    source.edit(object, changes, byDefault, kind.rights(), source::afterBlocks);
   }
 }

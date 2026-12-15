@@ -1150,10 +1150,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
         RoleRightsPayload payload = new Gson().fromJson(
           p.req(p.payloadJson, "payloadJson"), RoleRightsPayload.class);
         java.nio.file.Path roleXml = p.reqPath(p.objectXml, "objectXml");
-        RoleRightsFile.applyFlags(roleXml, payload.flags);
-        if (payload.edits != null && !payload.edits.isEmpty()) {
-          RoleRightsFile.applyEdits(roleXml, payload.edits);
-        }
+        RoleRightsFile.applyEdits(roleXml, payload.edits, payload.flags);
         return "OK";
       }
       case "cf-object-rights-set":

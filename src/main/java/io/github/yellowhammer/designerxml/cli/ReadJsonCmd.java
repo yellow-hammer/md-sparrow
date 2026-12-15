@@ -336,6 +336,7 @@ final class ReadJsonCmd implements Callable<Integer> {
         labels.put("byProperty", EnumValueLabels.byProperty());
         labels.put("rights", UiLabels.rights());
         labels.put("rightsByKind", RoleRightsCatalog.rightsByKind());
+        labels.put("requiresByKind", RoleRightsCatalog.requiresByKind());
         labels.put("commandGroups", UiLabels.commandGroups());
         labels.put("objectStandardCommands", UiLabels.objectStandardCommands());
         labels.put("objectKinds", UiLabels.objectKinds());

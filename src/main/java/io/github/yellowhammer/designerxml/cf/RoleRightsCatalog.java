@@ -64,17 +64,35 @@ public final class RoleRightsCatalog {
    * @param requires право -> права, которые платформа выдаёт вместе с ним
    */
   public record Kind(List<String> rights, Map<String, List<String>> requires) {
+
+    void change(Map<String, Boolean> changes, String right, boolean value) {
+      for (String linked : value ? withRequired(this, right) : withDependent(this, right)) {
+        changes.put(linked, value);
+      }
+    }
   }
 
   /** Права вида; {@code null}, если прав у вида нет или они не сняты с платформы. */
   public static Kind kind(String objectKind) {
-    return KINDS.get(objectKind);
+    Kind kind = KINDS.get(objectKind);
+    if (kind != null) {
+      return kind;
+    }
+    return KINDS.entrySet().stream().filter(entry -> entry.getKey().equalsIgnoreCase(objectKind))
+      .map(Map.Entry::getValue).findFirst().orElse(null);
   }
 
   /** Виды, у которых есть права, и их права в порядке платформы. */
   public static Map<String, List<String>> rightsByKind() {
     Map<String, List<String>> out = new LinkedHashMap<>();
     KINDS.forEach((kind, value) -> out.put(kind, value.rights()));
+    return out;
+  }
+
+  /** Зависимости прав по видам объектов. */
+  public static Map<String, Map<String, List<String>>> requiresByKind() {
+    Map<String, Map<String, List<String>>> out = new LinkedHashMap<>();
+    KINDS.forEach((kind, value) -> out.put(kind, value.requires()));
     return out;
   }
 
