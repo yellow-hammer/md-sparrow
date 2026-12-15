@@ -243,9 +243,11 @@ final class MxlSpreadsheet {
           item.put("text", cell.text == null ? "" : cell.text);
           item.put("formatIndex", cell.format);
           item.put("parameter", false);
+          boolean editable = cell.text != null && cell.start >= 0;
+          item.put("editable", editable);
           item.put("sourceIndex", index.intValue());
           cells.add(item);
-          if (cell.text != null && cell.start >= 0) {
+          if (editable) {
             spans.add(new Span(index.intValue(), column.intValue(), cell.start, cell.end));
           }
         }

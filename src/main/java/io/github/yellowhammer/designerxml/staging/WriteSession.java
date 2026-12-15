@@ -71,6 +71,18 @@ public final class WriteSession implements AutoCloseable {
   }
 
   /**
+   * Сверяет файл с версией, по которой подготовлена правка.
+   *
+   * @param file путь к файлу
+   * @param expectedSha256 SHA-256 исходных байтов в шестнадцатеричной записи
+   * @throws StaleInputException если файл изменился
+   * @throws IOException если файл не читается
+   */
+  public void requireVersion(Path file, String expectedSha256) throws IOException {
+    provider.requireVersion(path(file), expectedSha256);
+  }
+
+  /**
    * Проверка без записи: всё, что операция прочитала, на диске прежнее.
    *
    * @throws StaleInputException если диск изменился

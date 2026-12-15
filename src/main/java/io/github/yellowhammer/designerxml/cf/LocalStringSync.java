@@ -38,17 +38,22 @@ public final class LocalStringSync {
    * Строка на языке конфигурации или {@code ""} (включая {@code null}-аргумент).
    */
   public static String first(Object localString) {
-    String code = ConfigurationLanguage.current();
+    String content = contentOrNull(localString);
+    return content == null ? "" : content;
+  }
+
+  /** Пустое значение можно заменить, отсутствующий перевод пришлось бы создавать. */
+  static String contentOrNull(Object localString) {
     if (localString == null) {
-      return "";
+      return null;
     }
+    String code = ConfigurationLanguage.current();
     for (Object item : JaxbReflect.<Object>list(localString, "getItem")) {
       if (code.equals(JaxbReflect.getString(item, "getLang"))) {
-        String c = JaxbReflect.getString(item, "getContent");
-        return c == null ? "" : c;
+        return JaxbReflect.getString(item, "getContent");
       }
     }
-    return "";
+    return null;
   }
 
   /**

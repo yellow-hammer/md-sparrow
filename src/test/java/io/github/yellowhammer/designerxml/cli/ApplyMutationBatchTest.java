@@ -86,6 +86,26 @@ class ApplyMutationBatchTest {
     catalog = cf.resolve("Catalogs").resolve("Справочник1.xml").toString();
   }
 
+  @Test
+  void записьЯчейкиТребуетВерсиюОткрытогоМакета() throws Exception {
+    Path file = Files.copy(Path.of("src/test/resources/spreadsheet/cell-text.xml"), temp.resolve("Template.xml"));
+    String version = java.util.HexFormat.of().formatHex(
+      java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
+    JsonObject edit = op("cf-spreadsheet-set-cell", "objectXml", file.toString(),
+      "payloadJson", new Gson().toJson(Map.of("row", 2, "column", 0, "text", "Правка")));
+    JsonObject group = batch(edit.deepCopy());
+    group.addProperty("objectXml", file.toString());
+    group.addProperty("expectedSha256", version);
+    edit.addProperty("expectedSha256", version);
+
+    Result saved = run(edit);
+    assertThat(saved.exit).as(saved.err).isZero();
+    assertThat(Files.readString(file)).contains("Правка");
+    Map<String, String> after = tree(temp);
+    assertRefused(edit, after, "изменился");
+    assertRefused(group, after, "изменился");
+  }
+
   // ---------- порядок и ответы ----------
 
   @Test

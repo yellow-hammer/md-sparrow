@@ -22,6 +22,7 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
@@ -56,16 +57,46 @@ class SpreadsheetReadTest {
   }
 
   @Test
-  void writesCellText() throws Exception {
-    Path file = Files.createTempFile("sheet", ".xml");
+  void writesCellText(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+    Path file = Files.createTempFile(temp, "sheet", ".xml");
     Files.copy(Path.of("src/test/resources/spreadsheet/cell-text.xml"), file, StandardCopyOption.REPLACE_EXISTING);
     SpreadsheetRead.setCellText(file, 2, 0, "Стало <&>", false);
+    assertThat(cellText(SpreadsheetRead.read(file, SchemaVersion.V2_10), 2, 0)).isEqualTo("Стало <&>");
+    SpreadsheetRead.setCellText(file, 2, 0, "", false);
+    Map<String, Object> cleared = SpreadsheetRead.read(file, SchemaVersion.V2_10);
+    assertThat(cell(cleared, 2, 0)).containsEntry("editable", true).containsEntry("text", "");
+    assertThat(cell(cleared, 2, 3)).containsEntry("parameter", true);
+    SpreadsheetRead.setCellText(file, 2, 0, "Первая\nВторая", false);
     SpreadsheetRead.setCellText(file, 2, 3, "Номер", true);
+
+    Map<String, Object> sheet = SpreadsheetRead.read(file, SchemaVersion.V2_10);
+    assertThat(cellText(sheet, 2, 0)).isEqualTo("Первая\nВторая");
+    assertThat(parameter(sheet, 2, 3)).isEqualTo("Номер");
     String xml = Files.readString(file);
-    assertThat(xml).contains("<v8:content>Стало &lt;&amp;&gt;</v8:content>");
-    assertThat(xml).contains("<parameter>Номер</parameter>");
-    assertThat(xml).doesNotContain("Было");
-    assertThat(xml).doesNotContain(">Имя<");
+    assertThat(xml).contains("Vorher").doesNotContain("Было");
+    assertThatThrownBy(() -> SpreadsheetRead.setCellText(file, 2, 4, "Текст", false))
+      .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> SpreadsheetRead.setCellText(file, 2, 0, "Текст\u000Bстроки", false))
+      .isInstanceOf(IOException.class);
+    assertThat(Files.readString(file)).isEqualTo(xml);
+  }
+
+  @Test
+  void editsEmptyContentInConfigurationLanguage(@org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+    Path source = Path.of("src/test/resources/cf-language-de");
+    Files.copy(source.resolve("Configuration.xml"), temp.resolve("Configuration.xml"));
+    Files.createDirectory(temp.resolve("Languages"));
+    Files.copy(source.resolve("Languages/Немецкий.xml"), temp.resolve("Languages/Немецкий.xml"));
+    Path file = Files.copy(Path.of("src/test/resources/spreadsheet/cell-text.xml"), temp.resolve("Template.xml"));
+
+    SpreadsheetRead.setCellText(file, 2, 4, "Neu", false);
+
+    Map<String, Object> sheet = SpreadsheetRead.read(file, SchemaVersion.V2_21);
+    assertThat(cellText(sheet, 2, 0)).isEqualTo("Vorher");
+    assertThat(cellText(sheet, 2, 4)).isEqualTo("Neu");
+    SpreadsheetRead.setCellText(file, 2, 0, "Nachher", false);
+    assertThat(cellText(SpreadsheetRead.read(file, SchemaVersion.V2_21), 2, 0)).isEqualTo("Nachher");
+    assertThat(Files.readString(file)).contains("Было <c>");
   }
 
   @Test
@@ -90,7 +121,10 @@ class SpreadsheetReadTest {
     Path file = temp.resolve("Template.xml");
     Files.writeString(file, xml);
 
-    SpreadsheetRead.setCellText(file, 9, 1, "Отправитель:", false);
+    @SuppressWarnings("unchecked")
+    var rows = (List<Map<String, Object>>) SpreadsheetRead.read(file, SchemaVersion.V2_20).get("rows");
+    var middle = rows.stream().filter(row -> row.get("index").equals(9)).findFirst().orElseThrow();
+    SpreadsheetRead.setCellText(file, (int) middle.get("sourceIndex"), 1, "Отправитель:", false);
 
     Map<String, Object> after = SpreadsheetRead.read(file, SchemaVersion.V2_20);
     assertThat(cellText(after, 8, 1)).isEqualTo(label);
@@ -113,6 +147,8 @@ class SpreadsheetReadTest {
   @Test
   void writesMxlCellText() throws Exception {
     Path file = mxl("cell.txt");
+    SpreadsheetRead.setCellText(file, 0, 0, "", false);
+    assertThat(cell(SpreadsheetRead.read(file, SchemaVersion.V2_20), 0, 0)).containsEntry("editable", true);
     SpreadsheetRead.setCellText(file, 0, 0, "Подвал", false);
     Map<String, Object> sheet = SpreadsheetRead.read(file, SchemaVersion.V2_20);
     assertThat(cellText(sheet, 0, 0)).isEqualTo("Подвал");
@@ -127,33 +163,28 @@ class SpreadsheetReadTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static String cellText(Map<String, Object> sheet, int row, int column) {
+  private static Map<String, Object> cell(Map<String, Object> sheet, int row, int column) {
     for (Map<String, Object> item : (List<Map<String, Object>>) sheet.get("rows")) {
       if (((Number) item.get("index")).intValue() != row) {
         continue;
       }
       for (Map<String, Object> cell : (List<Map<String, Object>>) item.get("cells")) {
         if (((Number) cell.get("column")).intValue() == column) {
-          return String.valueOf(cell.get("text"));
+          return cell;
         }
       }
     }
-    return "";
+    return Map.of();
   }
 
-  @SuppressWarnings("unchecked")
+  private static String cellText(Map<String, Object> sheet, int row, int column) {
+    return (String) cell(sheet, row, column).get("text");
+  }
+
   private static String parameter(Map<String, Object> sheet, int row, int column) {
-    for (Map<String, Object> item : (List<Map<String, Object>>) sheet.get("rows")) {
-      if (((Number) item.get("index")).intValue() != row) {
-        continue;
-      }
-      for (Map<String, Object> cell : (List<Map<String, Object>>) item.get("cells")) {
-        if (((Number) cell.get("column")).intValue() == column && Boolean.TRUE.equals(cell.get("parameter"))) {
-          return String.valueOf(cell.get("text"));
-        }
-      }
-    }
-    return "";
+    Map<String, Object> cell = cell(sheet, row, column);
+    assertThat(cell).containsEntry("parameter", true);
+    return (String) cell.get("text");
   }
 
   @SuppressWarnings("unchecked")
