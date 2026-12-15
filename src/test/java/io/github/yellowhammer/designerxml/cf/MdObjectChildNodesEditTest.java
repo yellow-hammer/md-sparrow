@@ -24,6 +24,7 @@ package io.github.yellowhammer.designerxml.cf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.yellowhammer.designerxml.SamplesSubmodulePaths;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import io.github.yellowhammer.designerxml.cli.DesignerXmlCli;
@@ -35,11 +36,15 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -70,6 +75,133 @@ class MdObjectChildNodesEditTest {
         Files.copy(file, target);
       }
     }
+  }
+
+  @Test
+  void journalMustKeepAtLeastOneDocument() throws Exception {
+    String file = "DocumentJournals/Журнал1.xml";
+    MdObjectPropertiesDto dto = read(file);
+    dto.documentJournal.registeredDocuments.clear();
+
+    assertRefused(file, dto, dto.internalName);
+  }
+
+  @Test
+  void stringDimensionIsIndexedEvenWithoutExplicitIndex() throws Exception {
+    String file = "InformationRegisters/РегистрСведений1.xml";
+    MdObjectPropertiesDto dto = read(file);
+    MdNamedPropertyDto dimension = dto.dimensions.getFirst();
+    dimension.type.stringQualifiers.length = "0";
+    assertRefused(file, dto, dimension.name);
+
+    dimension.type.stringQualifiers = null;
+    assertRefused(file, dto, dimension.name);
+  }
+
+  @Test
+  void unlimitedStringIsAllowedOnlyWithoutIndex() throws Exception {
+    String file = "Documents/Документ1.xml";
+    MdObjectPropertiesDto dto = read(file);
+    MdNamedPropertyDto attribute = dto.attributes.getFirst();
+    attribute.type.stringQualifiers.length = "0";
+    write(file, dto);
+    assertThat(read(file).attributes.getFirst().type.stringQualifiers.length).isEqualTo("0");
+
+    for (String index : List.of("INDEX", "INDEX_WITH_ADDITIONAL_ORDER")) {
+      attribute.indexing = index;
+      assertRefused(file, dto, attribute.name);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Code", "Description"})
+  void inputByStringCannotReferToDisabledField(String field) throws Exception {
+    String file = "Catalogs/Справочник1.xml";
+    MdObjectPropertiesDto dto = read(file);
+    if ("Code".equals(field)) {
+      dto.catalog.codeLength = "0";
+    } else {
+      dto.catalog.defaultPresentation = "AS_CODE";
+      dto.catalog.descriptionLength = "0";
+    }
+    assertRefused(file, dto, "ввода по строке");
+
+    dto.catalog.inputByString.replaceAll(ref -> " " + ref + " ");
+    assertRefused(file, dto, "ввода по строке");
+    dto.catalog.inputByString.replaceAll(String::trim);
+    dto.catalog.inputByString.removeIf(ref -> ref.endsWith("." + field));
+    write(file, dto);
+    assertThat(read(file).catalog.inputByString).isEqualTo(dto.catalog.inputByString);
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = SchemaVersion.class, names = {"V2_10", "V2_17", "V2_22"})
+  void fixedLengthLimitAppliesToTabularAttributes(SchemaVersion version) throws Exception {
+    Path source = SamplesSubmodulePaths.snapshot(version, "cf-object-nodes").resolve("Catalogs/Справочник1.xml");
+    Path file = root.resolve("Catalogs").resolve(source.getFileName());
+    Files.copy(source, file, StandardCopyOption.REPLACE_EXISTING);
+    Files.copy(SamplesSubmodulePaths.bareObjects(version).resolve(CfLayout.CONFIGURATION_XML),
+      root.resolve(CfLayout.CONFIGURATION_XML), StandardCopyOption.REPLACE_EXISTING);
+    MdObjectPropertiesDto dto = MdObjectPropertiesEdit.readDto(file, version);
+    MdNamedPropertyDto attribute = dto.tabularSections.getLast().attributes.getFirst();
+    var string = attribute.type.stringQualifiers;
+
+    string.length = "101";
+    MdObjectPropertiesEdit.writeDto(file, version, dto);
+    byte[] before = Files.readAllBytes(file);
+    string.allowedLength = "FIXED";
+    assertThatThrownBy(() -> MdObjectPropertiesEdit.writeDto(file, version, dto))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(attribute.name);
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
+
+    string.length = "100";
+    MdObjectPropertiesEdit.writeDto(file, version, dto);
+    var saved = MdObjectPropertiesEdit.readDto(file, version).tabularSections.getLast().attributes.getFirst();
+    assertThat(saved.type.stringQualifiers.allowedLength).isEqualTo("FIXED");
+    assertThat(saved.type.stringQualifiers.length).isEqualTo("100");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+    "Constants/Константа1.xml", "ChartsOfCharacteristicTypes/ПланВидовХарактеристик1.xml",
+    "CommonAttributes/ОбщийРеквизит1.xml", "SessionParameters/ПараметрСеанса1.xml"
+  })
+  void fixedLengthLimitAppliesToObjectType(String file) throws Exception {
+    Files.createDirectories(root.resolve(file).getParent());
+    Files.copy(SamplesSubmodulePaths.bareObjects(SchemaVersion.V2_20).resolve(file), root.resolve(file));
+    var dto = read(file);
+    var gson = new Gson();
+    var json = gson.toJsonTree(dto).getAsJsonObject();
+    var string = json.getAsJsonObject(dto.kind).getAsJsonObject("type").getAsJsonObject("stringQualifiers");
+    string.addProperty("allowedLength", "FIXED");
+    string.addProperty("length", "101");
+
+    assertRefused(file, gson.fromJson(json, MdObjectPropertiesDto.class), dto.internalName);
+  }
+
+  @Test
+  void compatibility81AllowsLongFixedStrings() throws Exception {
+    Path configuration = root.resolve(CfLayout.CONFIGURATION_XML);
+    var settings = ConfigurationPropertiesEdit.read(configuration, SchemaVersion.V2_20);
+    settings.defaultRunMode = "ORDINARY_APPLICATION";
+    settings.compatibilityMode = "VERSION_8_1";
+    ConfigurationPropertiesEdit.write(configuration, SchemaVersion.V2_20, settings);
+
+    String file = "Documents/Документ1.xml";
+    MdObjectPropertiesDto dto = read(file);
+    var string = dto.attributes.getFirst().type.stringQualifiers;
+    string.allowedLength = "FIXED";
+    string.length = "101";
+    write(file, dto);
+
+    assertThat(read(file).attributes.getFirst().type.stringQualifiers.length).isEqualTo("101");
+  }
+
+  private void assertRefused(String file, MdObjectPropertiesDto dto, String message) throws IOException {
+    byte[] before = Files.readAllBytes(root.resolve(file));
+    assertThatThrownBy(() -> write(file, dto))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(message);
+    assertThat(Files.readAllBytes(root.resolve(file))).isEqualTo(before);
   }
 
   @Test

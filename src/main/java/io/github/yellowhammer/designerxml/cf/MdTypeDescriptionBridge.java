@@ -232,7 +232,7 @@ public final class MdTypeDescriptionBridge {
     return value == null ? "0" : ((BigDecimal) value).toPlainString();
   }
 
-  private static BigDecimal decimalOrZero(String text) {
+  static BigDecimal decimalOrZero(String text) {
     return new BigDecimal(text == null || text.isBlank() ? "0" : text.trim());
   }
 
