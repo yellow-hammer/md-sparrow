@@ -439,7 +439,10 @@ final class ReadJsonCmd implements Callable<Integer> {
         return gson.toJson(dto);
       }
       case "cf-role-rights-get": {
-        return gson.toJson(RoleRightsFile.read(p.reqPath(p.objectXml, "objectXml")));
+        var role = p.reqPath(p.objectXml, "objectXml");
+        return "attributes".equals(p.tag)
+          ? gson.toJson(RoleRightsFile.attributeNames(role))
+          : gson.toJson(RoleRightsFile.read(role));
       }
       case "cf-object-rights-get": {
         return gson.toJson(ObjectRights.read(p.reqPath(p.objectXml, "objectXml")));

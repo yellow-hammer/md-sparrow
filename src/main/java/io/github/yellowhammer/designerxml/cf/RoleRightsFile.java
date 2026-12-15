@@ -23,6 +23,11 @@ package io.github.yellowhammer.designerxml.cf;
 
 import static io.github.yellowhammer.designerxml.cf.ObjectRights.declaredObjects;
 
+import io.github.yellowhammer.designerxml.Cancellation;
+import io.github.yellowhammer.edt.EdtLayout;
+import io.github.yellowhammer.edt.EdtModel;
+import io.github.yellowhammer.edt.EdtObjectReader;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -130,6 +135,68 @@ public final class RoleRightsFile {
   }
 
   /**
+   * Имена реквизитов для показа всех объектов роли. В файле прав есть только отличия от умолчания.
+   *
+   * @param roleXml описание роли в выгрузке или проекте EDT
+   * @return полные имена реквизитов объектов и табличных частей
+   * @throws IOException если не удалось прочитать состав конфигурации
+   */
+  public static List<String> attributeNames(Path roleXml) throws IOException {
+    Path configuration = ConfigurationLanguage.configurationFileOf(roleXml);
+    return configuration == null ? List.of() : attributesOf(configuration, declaredObjects(configuration).values());
+  }
+
+  private static List<String> attributesOf(Path configuration, Iterable<String> owners) throws IOException {
+    boolean edt = EdtLayout.isObjectFile(configuration);
+    Path root = edt ? configuration.getParent().getParent() : configuration.getParent();
+    var version = edt ? null : SupportedSchemaVersions.requireSupported(
+      MetaDataObjectHeadReader.readMetaDataObjectVersion(configuration));
+    List<String> names = new ArrayList<>();
+    for (String owner : owners) {
+      Cancellation.checkpoint();
+      int dot = owner.indexOf('.');
+      String kind = owner.substring(0, dot);
+      String name = owner.substring(dot + 1);
+      if (!IDENTIFIER.matcher(name).matches() || RoleRightsCatalog.kind(kind) == null) {
+        continue;
+      }
+      if (edt) {
+        if (EdtModel.bundled().composition(kind).stream().noneMatch(item -> "attributes".equals(item.feature()))) {
+          continue;
+        }
+        var file = EdtLayout.objectMdo(root, kind, name);
+        if (file.isPresent()) {
+          var object = EdtObjectReader.read(file.get());
+          for (var attribute : object.list("attributes")) {
+            names.add(owner + ".Attribute." + attribute.name());
+          }
+          for (var section : object.list("tabularSections")) {
+            for (var attribute : section.list("attributes")) {
+              names.add(owner + ".TabularSection." + section.name() + ".Attribute." + attribute.name());
+            }
+          }
+        }
+      } else if (ChildObjectKinds.of(version, kind).contains("Attribute")) {
+        var file = CfObjectPathResolver.objectXml(root, kind, name);
+        if (file.isPresent()) {
+          for (var node : ChildNodeNames.rootNodes(Files.readString(file.get()), kind)) {
+            if ("Attribute".equals(node.kind())) {
+              names.add(owner + ".Attribute." + node.name());
+            } else if ("TabularSection".equals(node.kind())) {
+              for (var child : node.children()) {
+                if ("Attribute".equals(child.kind())) {
+                  names.add(owner + ".TabularSection." + node.name() + ".Attribute." + child.name());
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return names;
+  }
+
+  /**
    * Пишет флаги прав по умолчанию: точечная замена значения в своём теге.
    *
    * @param flags имя флага из шапки файла -> значение; неизвестные имена пропускаются
@@ -186,17 +253,28 @@ public final class RoleRightsFile {
         if (declared == null) {
           declared = declaredObjects(configuration);
         }
+        // Новые блоки реквизитов сверяем с описанием их владельца.
+        String[] parts = object.split("\\.", 3);
+        if (parts.length == 3 && !declared.containsKey(object)) {
+          String owner = declared.get(parts[0] + "." + parts[1]);
+          if (owner != null) {
+            for (String attribute : attributesOf(configuration, List.of(owner))) {
+              declared.put(attribute, attribute);
+            }
+          }
+        }
         object = declared.get(object);
         if (object == null) {
           throw new IllegalArgumentException("Объект не найден в составе конфигурации: " + entry.getKey());
         }
       }
-      editObject(source, object, entry.getValue(), flags);
+      editObject(source, object, entry.getValue(), flags, configuration != null);
     }
     Files.writeString(file, source.updated(), StandardCharsets.UTF_8);
   }
 
-  private static void editObject(RightsText source, String object, List<Edit> edits, Map<String, Boolean> flags) {
+  private static void editObject(RightsText source, String object, List<Edit> edits, Map<String, Boolean> flags,
+                                 boolean inProject) {
     String[] path = object.split("\\.", -1);
     for (String part : path) {
       if (path.length % 2 != 0 || !IDENTIFIER.matcher(part).matches()) {
@@ -219,7 +297,7 @@ public final class RoleRightsFile {
       return;
     }
 
-    if (attribute && (path.length == 2 || source.block(object) == null)) {
+    if (attribute && (path.length == 2 || !inProject && source.block(object) == null)) {
       throw new IllegalArgumentException("Реквизит не найден в правах роли: " + object);
     }
     RoleRightsCatalog.Kind kind = RoleRightsCatalog.kind(tag);
