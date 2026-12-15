@@ -515,7 +515,7 @@ final class ReadJsonCmd implements Callable<Integer> {
         boolean configuration = subsystemXml.endsWith(CfLayout.CONFIGURATION_XML)
             || subsystemXml.endsWith(EdtLayout.CONFIGURATION_MDO);
         model.put("contentCommands", configuration ? java.util.List.of()
-            : SubsystemCommandInterfaceFile.contentCommands(readObject(subsystemXml, p).contentRefs));
+            : SubsystemCommandInterfaceFile.contentCommands(subsystemXml, readObject(subsystemXml, p).contentRefs));
         return gson.toJson(model);
       }
       case "cf-object-composition-get": {

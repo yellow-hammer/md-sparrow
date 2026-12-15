@@ -176,19 +176,46 @@ class EdtEmptyProjectCliTest {
 
   @Test
   void командыСоставаПодсистемыДоступныБезФайлаИнтерфейса() throws IOException {
-    Path source = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Subsystems",
-        "_ДемоАнкетирование", "_ДемоАнкетирование.mdo");
-    Path mdo = Files.copy(source, workDir.resolve(source.getFileName()));
-    Path xml = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "Subsystems",
-        source.getParent().getFileName() + ".xml");
+    String path = "_ДемоАнкетирование/Subsystems/Респонденты";
+    for (JsonObject model : bspInterfaces(path)) {
+      assertThat(model.getAsJsonArray("visibility")).isEmpty();
+      assertThat(contentCommands(model)).containsExactlyInAnyOrder(
+          "Catalog._ДемоПартнеры.StandardCommand.OpenList",
+          "Catalog._ДемоКонтактныеЛицаПартнеров.StandardCommand.OpenList");
+    }
+  }
+
+  @Test
+  void отключениеСтандартныхКомандНеЗатрагиваетСобственнуюКомандуОбработки() throws IOException {
+    String section = "_ДемоИнструментыРазработчика";
+    for (JsonObject model : bspInterfaces(section)) {
+      String processor = "DataProcessor.ЗамерСкоростиОткрытияФорм";
+      assertThat(contentCommands(model))
+          .contains("DataProcessor.ПроверкаБСППередСборкой.StandardCommand.Open",
+              "CommonCommand._ДемоПанельОтчетовИнструментыРазработчика")
+          .doesNotContain(processor + ".StandardCommand.Open");
+      for (String key : List.of("visibility", "placement", "order")) {
+        assertThat(model.getAsJsonArray(key))
+            .extracting(row -> row.getAsJsonObject().get("command").getAsString())
+            .contains(processor + ".Command.ЗамерСкоростиОткрытияФорм");
+      }
+    }
+    for (JsonObject model : bspInterfaces(section + "/Subsystems/ВариантыОтчетов")) {
+      assertThat(contentCommands(model)).isEmpty();
+    }
+  }
+
+  private List<JsonObject> bspInterfaces(String path) throws IOException {
+    Path dir = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Subsystems", path);
+    Path xml = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "Subsystems", path + ".xml");
     String op = "cf-md-subsystem-command-interface-get";
+    return List.of(
+        readJson(Map.of("op", op, "objectXml", xml.toString(), "schemaVersion", "V2_20")).getAsJsonObject(),
+        readJson(Map.of("op", op, "objectXml", dir.resolve(dir.getFileName() + ".mdo").toString())).getAsJsonObject());
+  }
 
-    JsonArray expected = readJson(Map.of("op", op, "objectXml", xml.toString(), "schemaVersion", "V2_20"))
-        .getAsJsonObject().getAsJsonArray("contentCommands");
-    JsonObject actual = readJson(Map.of("op", op, "objectXml", mdo.toString())).getAsJsonObject();
-
-    assertThat(actual.getAsJsonArray("visibility")).isEmpty();
-    assertThat(actual.getAsJsonArray("contentCommands")).isNotEmpty().containsExactlyInAnyOrderElementsOf(expected);
+  private static List<String> contentCommands(JsonObject model) {
+    return model.getAsJsonArray("contentCommands").asList().stream().map(JsonElement::getAsString).toList();
   }
 
   @Test
