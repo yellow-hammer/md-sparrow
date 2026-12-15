@@ -290,19 +290,30 @@ public final class SupportRules {
     }
   }
 
-  static Rules parse(byte[] bytes) {
+  /**
+   * Разбирает двоичные правила конфигуратора и ранних версий EDT.
+   *
+   * @param bytes содержимое ParentConfigurations.bin
+   * @return правила без проверки наличия файла поставщика
+   */
+  public static Rules parse(byte[] bytes) {
     Rules rules = new Rules();
     List<Token> tokens = tokenize(bytes);
     if (tokens.size() < 3 || !"6".equals(tokens.get(0).value())) {
-      rules.unreadable = true;
-      return rules;
+      return unreadable();
     }
     Token global = tokens.get(1);
     rules.rulesEnabled = "0".equals(global.value());
     rules.globalTokenStart = global.start();
     int supplierCount = parseIntSafe(tokens.get(2).value());
+    if (supplierCount < 0) {
+      return unreadable();
+    }
     int cursor = 3;
-    for (int s = 0; s < supplierCount && cursor + 7 <= tokens.size(); s++) {
+    for (int s = 0; s < supplierCount; s++) {
+      if (tokens.size() - cursor < 7) {
+        return unreadable();
+      }
       SupplierBlock block = new SupplierBlock();
       cursor++; // uuid конфигурации поставщика
       Token blockToken = tokens.get(cursor++);
@@ -314,15 +325,19 @@ public final class SupportRules {
       block.vendor = unquote(tokens.get(cursor++).value());
       block.name = unquote(tokens.get(cursor++).value());
       int objectCount = parseIntSafe(tokens.get(cursor++).value());
-      for (int o = 0; o < objectCount && cursor + 4 <= tokens.size(); o++) {
+      // У каждого объекта четыре поля, ещё два завершают блок поставщика.
+      if (objectCount < 0 || 4L * objectCount + 2 > tokens.size() - cursor) {
+        return unreadable();
+      }
+      for (int o = 0; o < objectCount; o++) {
         Token modeToken = tokens.get(cursor++);
         cursor++; // служебный флаг записи
         Token localUuid = tokens.get(cursor++);
         cursor++; // uuid объекта поставщика
-        if (!UUID_TOKEN.matcher(localUuid.value()).matches()) {
-          continue;
-        }
         int mode = parseIntSafe(modeToken.value());
+        if (!UUID_TOKEN.matcher(localUuid.value()).matches() || mode < MODE_NOT_EDITABLE || mode > MODE_REMOVED) {
+          return unreadable();
+        }
         String uuid = localUuid.value().toLowerCase(Locale.ROOT);
         block.objects.add(new ObjectEntry(mode, modeToken.start(), uuid));
         rules.modeByUuid.put(uuid, mode);
@@ -338,6 +353,12 @@ public final class SupportRules {
       }
       rules.suppliers.add(block);
     }
+    return rules;
+  }
+
+  private static Rules unreadable() {
+    Rules rules = new Rules();
+    rules.unreadable = true;
     return rules;
   }
 
@@ -378,7 +399,7 @@ public final class SupportRules {
         start = cursor + 1;
       }
     }
-    return tokens;
+    return List.of(); // внешняя скобка не закрыта
   }
 
   /**

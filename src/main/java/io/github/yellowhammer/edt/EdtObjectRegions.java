@@ -424,7 +424,7 @@ public final class EdtObjectRegions {
     return regions;
   }
 
-  private static XMLStreamReader reader(String xml) throws XMLStreamException {
+  static XMLStreamReader reader(String xml) throws XMLStreamException {
     XMLInputFactory factory = new WstxInputFactory();
     factory.setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, Boolean.TRUE);
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
