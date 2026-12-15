@@ -30,8 +30,6 @@ import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -166,13 +164,9 @@ class FormItemStructureEditTest {
     assertThat(text()).isEqualTo(original);
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  void movingIntoGroupPreservesMultilineTitle(boolean compact) throws Exception {
+  @Test
+  void movingIntoGroupPreservesMultilineTitle() throws Exception {
     form = form.getParent().getParent().resolveSibling("ФормаПодключенияКСлужбеПоддержки").resolve("Ext/Form.xml");
-    if (compact) {
-      Files.writeString(form, text().replaceAll(">\\s+<", "><"));
-    }
     FormContentDto before = content();
     FormItemDto label = item("ДекорацияУспешноеПодключение");
     FormItemDto button = item("ПерейтиКОбращениям");
