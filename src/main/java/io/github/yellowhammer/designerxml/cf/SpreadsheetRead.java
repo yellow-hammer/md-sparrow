@@ -89,6 +89,7 @@ public final class SpreadsheetRead {
     Class<?> font = type(pkg, UI, "Font");
     Class<?> line = type(pkg, UI, "Line");
 
+    Map<String, Object> out = new LinkedHashMap<>();
     List<Object> rowNodes = new ArrayList<>();
     List<Map<String, Object>> columnSets = new ArrayList<>();
     List<Map<String, Object>> formats = new ArrayList<>();
@@ -155,6 +156,7 @@ public final class SpreadsheetRead {
                 }
                 consumed = true;
               }
+              case "defaultFormatIndex" -> putInt(out, name, reader.getElementText());
               case "height" -> height = integer(reader.getElementText());
               default -> skip(reader);
             }
@@ -194,7 +196,6 @@ public final class SpreadsheetRead {
     for (Map<String, Object> row : rows) {
       last = Math.max(last, ((Number) row.get("index")).intValue() + 1);
     }
-    Map<String, Object> out = new LinkedHashMap<>();
     out.put("rowCount", Math.max(height == null ? 0 : height, last));
     out.put("rows", rows);
     out.put("columnSets", columnSets);
