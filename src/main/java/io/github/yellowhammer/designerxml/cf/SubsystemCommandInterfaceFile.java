@@ -22,6 +22,8 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.edt.EdtLayout;
+import io.github.yellowhammer.edt.EdtObjectReader;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -373,6 +375,17 @@ public final class SubsystemCommandInterfaceFile {
    * стандартной команды пропускаются.
    */
   public static List<String> contentCommands(List<String> contentRefs) {
+    return contentCommands(null, contentRefs);
+  }
+
+  /** В проекте учитываем флаг объекта. Для отдельного файла остаётся подбор по виду. */
+  public static List<String> contentCommands(Path subsystem, List<String> contentRefs) {
+    boolean edt = EdtLayout.isObjectFile(subsystem);
+    Path root = subsystem == null ? null : subsystem.toAbsolutePath().normalize().getParent();
+    String configuration = edt ? EdtLayout.CONFIGURATION_MDO : CfLayout.CONFIGURATION_XML;
+    while (root != null && !Files.isRegularFile(root.resolve(configuration))) {
+      root = root.getParent();
+    }
     List<String> out = new ArrayList<>();
     for (String ref : contentRefs == null ? List.<String>of() : contentRefs) {
       if (ref == null) {
@@ -383,14 +396,39 @@ public final class SubsystemCommandInterfaceFile {
         continue;
       }
       String kind = ref.substring(0, dot);
-      if (OPEN_LIST_KINDS.contains(kind)) {
-        out.add(ref + ".StandardCommand.OpenList");
-      } else if (OPEN_KINDS.contains(kind)) {
-        out.add(ref + ".StandardCommand.Open");
-      } else if ("CommonCommand".equals(kind)) {
+      if ("CommonCommand".equals(kind)) {
         out.add(ref);
+        continue;
+      }
+      boolean list = OPEN_LIST_KINDS.contains(kind);
+      if ((list || OPEN_KINDS.contains(kind)) && standardCommandsEnabled(root, edt, kind, ref.substring(dot + 1))) {
+        out.add(ref + (list ? ".StandardCommand.OpenList" : ".StandardCommand.Open"));
       }
     }
     return out;
+  }
+
+  private static boolean standardCommandsEnabled(Path root, boolean edt, String kind, String name) {
+    if (root == null || name.contains("/") || name.contains("\\") || name.contains(".")) {
+      return true;
+    }
+    try {
+      if (!edt) {
+        return CfObjectPathResolver.objectXml(root, kind, name)
+          .map(file -> !"false".equals(XmlElementTextReader.read(file, "UseStandardCommands")))
+          .orElse(true);
+      }
+      Path file = EdtLayout.objectMdo(root, kind, name).orElse(null);
+      if (file == null) {
+        return true;
+      }
+      // EDT опускает false. У заимствованного объекта свойство может наследоваться.
+      var object = EdtObjectReader.read(file);
+      String flag = object.property("useStandardCommands");
+      return "true".equals(flag) || (flag.isEmpty() && "Adopted".equals(object.property("objectBelonging")));
+    } catch (IOException unavailable) {
+      // Без описания объекта нельзя сделать вывод, что команды отключены.
+      return true;
+    }
   }
 }
