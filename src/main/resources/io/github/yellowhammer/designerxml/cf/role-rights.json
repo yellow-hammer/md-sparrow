@@ -5,6 +5,12 @@
       "Administration": ["DataAdministration"]
     }
   },
+  "Attribute": {
+    "rights": ["View", "Edit"],
+    "requires": {
+      "Edit": ["View"]
+    }
+  },
   "Catalog": {
     "rights": ["Read", "Insert", "Update", "Delete", "View", "InteractiveInsert", "Edit", "InteractiveDelete", "InteractiveSetDeletionMark", "InteractiveClearDeletionMark", "InteractiveDeleteMarked", "InputByString", "InteractiveDeletePredefinedData", "InteractiveSetDeletionMarkPredefinedData", "InteractiveClearDeletionMarkPredefinedData", "InteractiveDeleteMarkedPredefinedData", "ReadDataHistory", "ReadDataHistoryOfMissingData", "UpdateDataHistory", "UpdateDataHistoryOfMissingData", "UpdateDataHistorySettings", "UpdateDataHistoryVersionComment", "ViewDataHistory", "EditDataHistoryVersionComment", "SwitchToDataHistoryVersion"],
     "requires": {

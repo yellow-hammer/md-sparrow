@@ -121,9 +121,8 @@ final class RightsText {
   }
 
   /** Изменение значения не затрагивает ограничения, комментарии и прочую разметку права. */
-  void edit(String object, Map<String, Boolean> changes, boolean byDefault, List<String> order, IntSupplier insertion) {
+  void edit(String object, Map<String, Boolean> changes, Boolean byDefault, List<String> order, IntSupplier insertion) {
     Block block = block(object);
-    boolean child = object.split("\\.").length > 2;
     Map<String, Boolean> pending = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     pending.putAll(changes);
     List<Right> kept = new ArrayList<>();
@@ -131,7 +130,7 @@ final class RightsText {
     if (block != null) {
       for (Right right : block.rights()) {
         Boolean value = pending.remove(right.name());
-        if (value != null && !child && value == byDefault && !right.restricted()) {
+        if (value != null && value.equals(byDefault) && !right.restricted()) {
           edits.add(remove(right.node()));
           continue;
         }
@@ -142,9 +141,7 @@ final class RightsText {
         }
       }
     }
-    if (!child) {
-      pending.values().removeIf(value -> value == byDefault);
-    }
+    pending.values().removeIf(value -> value.equals(byDefault));
     if (kept.isEmpty() && pending.isEmpty()) {
       if (block != null) {
         patches.add(remove(block.node()));
