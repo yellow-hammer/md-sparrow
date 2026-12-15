@@ -76,6 +76,16 @@ public final class CfDumpValidation {
   public static final String KIND_VERSION_MISMATCH = "version-mismatch";
   /** Ссылка ведёт на объект, которого нет. */
   public static final String KIND_DANGLING_REFERENCE = "dangling-reference";
+  /** При проверке связей не удалось прочитать XML объекта. */
+  public static final String KIND_INVALID_XML = "invalid-xml";
+  /** У журнала не заданы регистрируемые документы. */
+  public static final String KIND_EMPTY_JOURNAL = "empty-journal";
+  /** У регистра сведений нет ни измерений, ни ресурсов, ни реквизитов. */
+  public static final String KIND_EMPTY_REGISTER = "empty-register";
+  /** У регистра накопления нет ресурсов. */
+  public static final String KIND_MISSING_RESOURCE = "missing-resource";
+  /** Регистр требует регистратора, но ни один документ движений по нему не делает. */
+  public static final String KIND_MISSING_RECORDER = "missing-recorder";
   /** Версия формата в {@code ConfigDumpInfo.xml} отличается от версии конфигурации. */
   public static final String KIND_DUMP_INFO_VERSION = "dump-info-version";
   /** В {@code ConfigDumpInfo.xml} записан объект, которого в выгрузке нет. */
@@ -129,6 +139,8 @@ public final class CfDumpValidation {
     checkOrphanFiles(cfRoot, declared, findings);
     checkReferences(cfRoot, configurationText, declaredKeys, paths, findings);
     checkDumpInfo(cfRoot, declaredKeys, versionAttribute, findings);
+    boolean extension = ScaffoldPropertyEdit.leaf(configurationText, "ConfigurationExtensionPurpose").isPresent();
+    CfDocumentValidation.check(cfRoot, declared, extension, findings);
     return findings;
   }
 

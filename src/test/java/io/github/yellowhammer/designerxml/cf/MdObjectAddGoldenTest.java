@@ -123,7 +123,9 @@ class MdObjectAddGoldenTest {
 
     assertThat(compared).as("сверено файлов с выгрузкой платформы %s", version)
       .isEqualTo(prototypeFilesInSnapshot(snapshot));
-    assertThat(CfDumpValidation.validate(cf)).as("находки validate-dump в формате %s", version).isEmpty();
+    assertThat(CfDumpValidation.validate(cf)).as("находки validate-dump в формате %s", version)
+      .extracting(CfDumpFinding::kind)
+      .containsExactlyInAnyOrderElementsOf(CfDumpValidation.validate(snapshot).stream().map(CfDumpFinding::kind).toList());
     // выгрузка платформы идёт с CRLF: одиночный LF в Configuration.xml - порча файла
     assertThat(GoldenSnapshots.read(configuration).replace("\r\n", "")).doesNotContain("\n");
   }
