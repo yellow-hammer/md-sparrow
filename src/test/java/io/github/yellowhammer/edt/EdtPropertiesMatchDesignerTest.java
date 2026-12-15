@@ -318,7 +318,14 @@ class EdtPropertiesMatchDesignerTest {
     for (String name : List.of("Товары", "Остатки")) {
       String path = "ExternalDataSources/СкладДва/Tables/" + name;
       var table = MdObjectStructureRead.read(cf.resolve(path + ".xml"), SchemaVersion.V2_21);
-      var edtTable = EdtObjectStructure.read(edt.resolve(path + "/" + name + ".mdo"), model);
+      Path tableMdo = edt.resolve(path + "/" + name + ".mdo");
+      Path original = resources.resolve("edt-external-data-source/ExternalDataSources/Склад/Tables/" + name)
+          .resolve(name + ".mdo");
+      // Структура берёт владельца из каталога, а экспорт EDT читает ссылку в самой таблице.
+      assertThat(Files.readString(tableMdo)).isEqualTo(Files.readString(original).replace(
+          "<parentDataSource>ExternalDataSource.Склад</parentDataSource>",
+          "<parentDataSource>ExternalDataSource.СкладДва</parentDataSource>"));
+      var edtTable = EdtObjectStructure.read(tableMdo, model);
       for (var result : List.of(table, edtTable)) {
         assertThat(result.tableFields).hasSize(2).allSatisfy(field -> assertThat(field.address)
             .isEqualTo("ExternalDataSource.СкладДва.Table." + name + ".Field." + field.name));
