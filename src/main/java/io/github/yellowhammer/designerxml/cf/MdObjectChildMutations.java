@@ -88,11 +88,13 @@ public final class MdObjectChildMutations {
    */
   public static void renameAttribute(Path objectXml, SchemaVersion version, String oldName, String newName)
     throws IOException, JAXBException {
+    var journals = DocumentJournalReferences.prepare(objectXml, oldName, newName);
     mutateAndWrite(objectXml, version, (xml, containerLocal) -> renameAttributeFieldRefs(
       renameNamedChild(xml, containerLocal, "Attribute", oldName, newName, "Реквизит"),
       oldName,
       newName
     ));
+    journals.write();
     FormDataPathCleanup.afterChildRename(objectXml, oldName, newName);
   }
 
@@ -107,6 +109,7 @@ public final class MdObjectChildMutations {
    */
   public static void deleteAttribute(Path objectXml, SchemaVersion version, String name)
     throws IOException, JAXBException {
+    DocumentJournalReferences.ensureUnused(objectXml, name);
     mutateAndWrite(objectXml, version, (xml, containerLocal) -> removeAttributeFieldRefs(
       deleteNamedChild(xml, containerLocal, "Attribute", name, "Реквизит"),
       name

@@ -27,6 +27,7 @@ import io.github.yellowhammer.designerxml.cf.CfMdObjectMutations;
 import io.github.yellowhammer.designerxml.cf.MdObjectChildMutations;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesEdit;
+import io.github.yellowhammer.designerxml.staging.WriteSession;
 import jakarta.xml.bind.JAXBException;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -111,8 +112,9 @@ final class MdObjectMutationCommands {
 
     @Override
     public Integer call() throws Exception {
-      try {
-        MdObjectChildMutations.renameAttribute(objectXml, version, oldName, newName);
+      try (var session = WriteSession.open()) {
+        MdObjectChildMutations.renameAttribute(session.path(objectXml), version, oldName, newName);
+        session.publish();
       } catch (IllegalArgumentException | IOException | JAXBException e) {
         System.err.println(e.getMessage());
         return 2;
@@ -415,12 +417,11 @@ final class MdObjectMutationCommands {
 
     @Override
     public Integer call() throws Exception {
-      try {
-        CfMdObjectMutations.rename(configurationXml, objectXml, tag, oldName, newName);
-      } catch (IllegalArgumentException e) {
-        System.err.println(e.getMessage());
-        return 2;
-      } catch (IOException e) {
+      try (var session = WriteSession.open()) {
+        CfMdObjectMutations.rename(session.path(configurationXml.toAbsolutePath()), session.path(objectXml),
+          tag, oldName, newName);
+        session.publish();
+      } catch (IllegalArgumentException | IOException e) {
         System.err.println(e.getMessage());
         return 2;
       }
