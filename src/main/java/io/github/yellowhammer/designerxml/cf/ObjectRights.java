@@ -160,7 +160,11 @@ public final class ObjectRights {
     List<String> rights = kind == null ? new ArrayList<>(own.keySet()) : kind.rights();
     for (String right : rights) {
       RightsText.Right stored = own.get(right);
-      if (stored == null ? role.setForNewObjects : stored.value()) {
+      // Умолчание роли не выдаёт право, если одно из обязательных прав явно снято.
+      boolean granted = stored != null ? stored.value() : role.setForNewObjects && kind != null
+        && kind.requires().getOrDefault(right, List.of()).stream()
+          .map(own::get).noneMatch(required -> required != null && !required.value());
+      if (granted) {
         role.granted.add(right);
       }
       if (stored != null && stored.restricted()) {
