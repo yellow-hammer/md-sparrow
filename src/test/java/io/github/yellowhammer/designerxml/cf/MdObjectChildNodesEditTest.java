@@ -279,7 +279,7 @@ class MdObjectChildNodesEditTest {
   }
 
   @Test
-  void renameCommandsLeaveAllFilesIntactWhenJournalIsReadOnly() throws IOException {
+  void renamesLeaveAllFilesIntactWhenJournalIsReadOnly() throws IOException {
     Path configuration = root.resolve("Configuration.xml");
     Path document = root.resolve("Documents/Документ1.xml");
     Path journal = root.resolve("DocumentJournals/Журнал1.xml");
@@ -297,6 +297,11 @@ class MdObjectChildNodesEditTest {
         "op", "cf-md-object-rename", "schemaVersion", "V2_20", "configurationXml", configuration.toString(),
         "objectXml", document.toString(), "tag", "Document", "oldName", "Документ1", "newName", "Отгрузка")));
       assertThat(cli.execute("apply-mutation", "--params", params.toString())).isEqualTo(2);
+      assertThatThrownBy(() -> MdObjectChildMutations.renameAttribute(document, SchemaVersion.V2_20,
+        "Реквизит1", "Артикул")).isInstanceOf(IOException.class).hasMessageContaining("Журнал1.xml");
+      assertThat(document).hasSameBinaryContentAs(BEFORE.resolve(root.relativize(document)));
+      assertThatThrownBy(() -> CfMdObjectMutations.rename(configuration, document, "Document", "Документ1", "Отгрузка"))
+        .isInstanceOf(IOException.class).hasMessageContaining("Журнал1.xml");
       assertThat(document.resolveSibling("Отгрузка.xml")).doesNotExist();
       for (Path file : List.of(configuration, document, journal)) {
         assertThat(file).hasSameBinaryContentAs(BEFORE.resolve(root.relativize(file)));

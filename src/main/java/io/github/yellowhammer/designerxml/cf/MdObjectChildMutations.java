@@ -22,6 +22,7 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.staging.WriteSession;
 
 import jakarta.xml.bind.JAXBException;
 
@@ -29,6 +30,7 @@ import javax.xml.stream.XMLStreamException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -87,6 +89,18 @@ public final class MdObjectChildMutations {
    * @throws JAXBException если итоговый XML невалиден для JAXB-модели
    */
   public static void renameAttribute(Path objectXml, SchemaVersion version, String oldName, String newName)
+    throws IOException, JAXBException {
+    if (objectXml.getFileSystem() != FileSystems.getDefault()) {
+      renameAttributeInSession(objectXml, version, oldName, newName);
+      return;
+    }
+    try (var session = WriteSession.open()) {
+      renameAttributeInSession(session.path(objectXml), version, oldName, newName);
+      session.publish();
+    }
+  }
+
+  private static void renameAttributeInSession(Path objectXml, SchemaVersion version, String oldName, String newName)
     throws IOException, JAXBException {
     var journals = DocumentJournalReferences.prepare(objectXml, oldName, newName);
     mutateAndWrite(objectXml, version, (xml, containerLocal) -> renameAttributeFieldRefs(
