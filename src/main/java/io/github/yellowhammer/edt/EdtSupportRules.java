@@ -162,10 +162,9 @@ public final class EdtSupportRules {
     if (file == null || !Files.isRegularFile(file)) {
       return rules;
     }
-    byte[] bytes = Files.readAllBytes(file);
-    rules.generationId = generationOf(bytes);
     if (file.endsWith(BINARY_RULES_FILE)) {
-      SupportRules.Rules binary = SupportRules.parse(bytes);
+      SupportRules.Rules binary = SupportRules.readFile(file);
+      rules.generationId = binary.generationId;
       if (binary.unreadable) {
         throw new IOException("Не удалось прочитать правила поддержки в " + file);
       }
@@ -177,6 +176,8 @@ public final class EdtSupportRules {
           "locked".equals(binary.effectiveState(uuid)) ? SupportRules.MODE_NOT_EDITABLE : mode));
       return rules;
     }
+    byte[] bytes = Files.readAllBytes(file);
+    rules.generationId = generationOf(bytes);
     var distribution = distribution(new String(bytes, StandardCharsets.UTF_8));
     rules.vendor = distribution.vendor();
     rules.version = distribution.version();
@@ -381,14 +382,11 @@ public final class EdtSupportRules {
     setModes(rulesFile, uuids, mode, expectedGeneration);
   }
 
-  /** Снимает конфигурацию с поддержки: файл поставки удаляется. */
+  /** Снимает конфигурацию с поддержки вместе с поставкой. */
   public static void removeSupport(Path anyFile, String expectedGeneration) throws IOException {
     Path rulesFile = requireRulesFile(anyFile);
-    if (Files.isRegularFile(rulesFile.resolveSibling(BINARY_RULES_FILE))) {
-      throw new IllegalStateException("Рядом с файлом поставки есть двоичные правила. Снимите поддержку в 1С:EDT.");
-    }
     ensureSameGeneration(rulesFile, expectedGeneration);
-    Files.delete(rulesFile);
+    SupportRules.deleteSupportFiles(rulesFile);
   }
 
   /**
@@ -423,6 +421,10 @@ public final class EdtSupportRules {
 
   private static void setModes(Path rulesFile, List<String> uuids, int mode, String expectedGeneration)
       throws IOException {
+    if (rulesFile.endsWith(BINARY_RULES_FILE)) {
+      SupportRules.setModesInFile(rulesFile, uuids, mode, expectedGeneration);
+      return;
+    }
     String literal = literals().get(mode);
     if (literal == null) {
       throw new IllegalArgumentException("Режим поддержки должен быть 0, 1 или 2, а не " + mode);
@@ -433,7 +435,11 @@ public final class EdtSupportRules {
     var targets = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     targets.addAll(uuids);
     int last = 0;
-    for (var item : distribution(xml).items()) {
+    var distribution = distribution(xml);
+    if (distributive(distribution.fileState())) {
+      throw new IllegalStateException("Возможность изменения конфигурации не включена.");
+    }
+    for (var item : distribution.items()) {
       if (!targets.contains(item.id())) {
         continue;
       }
@@ -463,7 +469,8 @@ public final class EdtSupportRules {
     if (expectedGeneration == null || expectedGeneration.isBlank()) {
       return;
     }
-    String actual = generationOf(Files.readAllBytes(rulesFile));
+    byte[] bytes = Files.readAllBytes(rulesFile);
+    String actual = rulesFile.endsWith(BINARY_RULES_FILE) ? SupportRules.generationOf(bytes) : generationOf(bytes);
     if (!actual.equals(expectedGeneration.trim())) {
       throw new IllegalStateException("Файл поставки изменился с момента чтения, обновите данные и повторите.");
     }
@@ -473,9 +480,6 @@ public final class EdtSupportRules {
     Path rulesFile = rulesFile(file);
     if (rulesFile == null || !Files.isRegularFile(rulesFile)) {
       throw new IllegalArgumentException("Конфигурация не на поддержке: файла поставки нет.");
-    }
-    if (rulesFile.endsWith(BINARY_RULES_FILE)) {
-      throw new IllegalStateException("Изменять двоичные правила поддержки проекта нужно в 1С:EDT.");
     }
     return rulesFile;
   }

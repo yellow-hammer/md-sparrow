@@ -256,7 +256,11 @@ public final class SupportRules {
    * @param configurationRoot каталог с Configuration.xml
    */
   public static Rules read(Path configurationRoot) throws IOException {
-    Path file = rulesPath(configurationRoot);
+    return readFile(rulesPath(configurationRoot));
+  }
+
+  /** Двоичные правила и поставка из одного каталога конфигуратора или EDT. */
+  public static Rules readFile(Path file) throws IOException {
     if (!Files.isRegularFile(file)) {
       return new Rules();
     }
@@ -270,14 +274,18 @@ public final class SupportRules {
     byte[] bytes = Files.readAllBytes(file);
     Rules rules = parse(bytes);
     rules.generationId = generationOf(bytes);
-    rules.vendorPayloadPresent = vendorPayloadFile(configurationRoot) != null;
+    rules.vendorPayloadPresent = payloadBeside(file) != null;
     CACHE.put(key, new CacheEntry(modified, size, rules));
     return rules;
   }
 
   /** Файл поставки рядом с правилами; пусто, когда его нет. */
   public static Path vendorPayloadFile(Path configurationRoot) throws IOException {
-    Path dir = vendorPayloadDir(configurationRoot);
+    return payloadBeside(rulesPath(configurationRoot));
+  }
+
+  private static Path payloadBeside(Path file) throws IOException {
+    Path dir = file.resolveSibling("ParentConfigurations");
     if (!Files.isDirectory(dir)) {
       return null;
     }
@@ -421,20 +429,25 @@ public final class SupportRules {
     int mode,
     String expectedGeneration
   ) throws IOException {
+    setModesInFile(rulesPath(configurationRoot), uuids, mode, expectedGeneration);
+  }
+
+  /** Меняет режимы в ParentConfigurations.bin конфигуратора или EDT. */
+  public static void setModesInFile(Path file, List<String> uuids, int mode, String expectedGeneration)
+    throws IOException {
     if (mode != MODE_NOT_EDITABLE && mode != MODE_EDITABLE && mode != MODE_REMOVED) {
       throw new IllegalArgumentException("Неизвестный режим поддержки: " + mode);
     }
     if (uuids == null || uuids.isEmpty()) {
       throw new IllegalArgumentException("Не указан объект для смены режима поддержки.");
     }
-    Path file = rulesPath(configurationRoot);
     if (!Files.isRegularFile(file)) {
       throw new IllegalArgumentException("У выгрузки нет файла правил поддержки.");
     }
     byte[] bytes = Files.readAllBytes(file);
     ensureSameGeneration(bytes, expectedGeneration);
     Rules rules = parse(bytes);
-    rules.vendorPayloadPresent = vendorPayloadFile(configurationRoot) != null;
+    rules.vendorPayloadPresent = payloadBeside(file) != null;
     if (rules.isEmpty()) {
       throw new IllegalArgumentException("Файл правил поддержки не разобран.");
     }
@@ -728,9 +741,13 @@ public final class SupportRules {
       throw new IllegalArgumentException("Конфигурация не на поддержке: файла поставки нет.");
     }
     ensureSameGeneration(Files.readAllBytes(file), expectedGeneration);
+    deleteSupportFiles(file);
+  }
+
+  /** Удаляет проверенный файл правил вместе с поставкой из соседнего каталога. */
+  public static void deleteSupportFiles(Path file) throws IOException {
     Files.delete(file);
-    // Поставка нужна только правилам: без них платформе обновляться не от чего
-    Path payload = vendorPayloadDir(configurationRoot);
+    Path payload = file.resolveSibling("ParentConfigurations");
     if (Files.isDirectory(payload)) {
       try (var entries = Files.walk(payload)) {
         for (Path path : entries.sorted(java.util.Comparator.reverseOrder()).toList()) {
