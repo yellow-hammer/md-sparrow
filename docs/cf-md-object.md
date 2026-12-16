@@ -302,13 +302,20 @@ EDT: те же виды и те же имена прототипов; файлы
 | `commonPicture` | `CommonPicture` | полная (`commonPicture`: доступность картинки) |
 | `documentNumerator`           | `DocumentNumerator`           | полная (`documentNumerator`: нумерация) |
 | `eventSubscription`           | `EventSubscription`           | полная (`eventSubscription`: источник, событие, обработчик) |
-| `scheduledJob`                | `ScheduledJob`                | полная (`scheduledJob`: метод, ключ, расписание, перезапуски) |
+| `scheduledJob`                | `ScheduledJob`                | полная (`scheduledJob`: метод, ключ, перезапуски) |
 | `commonCommand`               | `CommonCommand`               | полная (`commonCommand`: группа, параметр, представление) |
 | `externalDataSource` | `ExternalDataSource` | полная (`externalDataSource`: режим блокировки) |
 | `role` | `Role` | полная (`role`: общие поля; состав прав - отдельный файл) |
 
 Базовая поддержка — `internalName`, `synonymRu`, `comment`; полная — плюс типизированный блок свойств вида,
 который читается и пишется целиком, гранулярно по изменённым элементам.
+
+Расписание регламентного задания читается через `read-json` с `op=cf-job-schedule-get`.
+В `objectXml` передайте путь к `Ext/Schedule.xml` или `Schedule.schedule` в EDT.
+Для записи используйте `apply-mutation` с `op=cf-job-schedule-set` и тем же путём.
+В `payloadJson` укажите изменённые поля, например `{"beginTime":"08:30:00"}`.
+Списки `weekDays`, `months` и `dailySchedules` (интервалы дня) заменяются целиком.
+В `weekDays` единица означает понедельник, в `months` единица означает январь.
 
 Для `catalog`, `document`, `exchangePlan`:
 

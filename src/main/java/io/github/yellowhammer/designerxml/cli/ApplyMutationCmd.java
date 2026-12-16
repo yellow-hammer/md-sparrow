@@ -51,6 +51,7 @@ import io.github.yellowhammer.designerxml.cf.DcsEdit;
 import io.github.yellowhammer.designerxml.cf.DcsRead;
 import io.github.yellowhammer.designerxml.cf.DcsSettingsEdit;
 import io.github.yellowhammer.designerxml.cf.DcsTemplateScaffold;
+import io.github.yellowhammer.designerxml.cf.JobSchedule;
 import io.github.yellowhammer.designerxml.cf.SpreadsheetRead;
 import io.github.yellowhammer.designerxml.cf.RoleRightsFile;
 import io.github.yellowhammer.designerxml.cf.SubsystemCommandInterfaceFile;
@@ -251,6 +252,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
     "configuration-version-set",
     "cf-role-rights-set",
     "cf-object-rights-set",
+    "cf-job-schedule-set",
     "cf-md-object-rename",
     "cf-md-object-delete",
     "cf-md-object-duplicate",
@@ -895,6 +897,10 @@ final class ApplyMutationCmd implements Callable<Integer> {
         } else {
           ExchangePlanContentFile.write(plan, p.version(), members);
         }
+        return "OK";
+      }
+      case "cf-job-schedule-set": {
+        JobSchedule.write(p.reqPath(p.objectXml, "objectXml"), parsePayload(p, JsonObject.class));
         return "OK";
       }
       case "cf-spreadsheet-set-cell": {

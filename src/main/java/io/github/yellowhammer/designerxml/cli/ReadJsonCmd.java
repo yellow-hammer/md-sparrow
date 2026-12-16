@@ -43,6 +43,7 @@ import io.github.yellowhammer.designerxml.cf.DcsRead;
 import io.github.yellowhammer.designerxml.cf.DcsSettingsRead;
 import io.github.yellowhammer.designerxml.cf.DcsTypeDictionary;
 import io.github.yellowhammer.designerxml.cf.DcsXsdValidation;
+import io.github.yellowhammer.designerxml.cf.JobSchedule;
 import io.github.yellowhammer.designerxml.cf.SpreadsheetRead;
 import io.github.yellowhammer.designerxml.cf.ObjectRights;
 import io.github.yellowhammer.designerxml.cf.RoleRightsCatalog;
@@ -205,6 +206,7 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-dcs-validate",
     "cf-dcs-type-dictionary",
     "cf-template-content-kind",
+    "cf-job-schedule-get",
     "cf-spreadsheet-get",
     "bsp-libraries-get",
     "cf-support-object-get",
@@ -455,6 +457,9 @@ final class ReadJsonCmd implements Callable<Integer> {
       }
       case "cf-dcs-type-dictionary": {
         return gson.toJson(DcsTypeDictionary.read(p.reqPath(p.objectXml, "objectXml"), p.version()));
+      }
+      case "cf-job-schedule-get": {
+        return gson.toJson(JobSchedule.read(p.reqPath(p.objectXml, "objectXml")));
       }
       case "cf-spreadsheet-get": {
         return gson.toJson(SpreadsheetRead.read(p.reqPath(p.objectXml, "objectXml"), p.version()));
