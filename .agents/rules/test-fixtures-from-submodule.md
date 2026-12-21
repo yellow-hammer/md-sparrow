@@ -1,19 +1,14 @@
----
-description: Тестовые данные — из submodule fixtures, а не литералы в коде
-globs: "src/test/**/*.java"
-alwaysApply: false
----
-
 # Никаких фикстур в коде тестов
 
 Входные данные тестов (XML-фрагменты, ссылки на объекты метаданных, имена реальных
 типов и т.п.) **не пишем литералами в коде**. Берём из submodule
-[`fixtures/ssl31`](mdc:fixtures/ssl31), [`fixtures/ssl31-edt`](mdc:fixtures/ssl31-edt) или
-[`fixtures/samples-1c-platform`](mdc:fixtures/samples-1c-platform) — см.
-`.cursor/rules/fixture-ssl31-policy.mdc` и `.cursor/rules/empty-configuration-reference.mdc`.
+`fixtures/ssl31`, `fixtures/ssl31-edt` или
+`fixtures/samples-1c-platform` — см.
+[правила работы с ssl31](fixture-ssl31-policy.md) и [различия между типовой и пустой конфигурациями](../../AGENTS.md#пустая-конфигурация).
 
-Реальные данные ловят регрессии, которые синтетика пропустит (новые типы в
-`KNOWN_ROOT_TYPES`, неучтённые xsi:type, варианты атрибутов, и т.п.).
+Если операция поддерживает оба формата, найди один объект в выгрузке конфигуратора и в проекте EDT. Общие проверки можно объединить, сохранив отдельные проверки различий форматов.
+
+Для Designer XML выбирай схему по версии исходного файла. Если представление менялось, проверь реальные выгрузки до и после изменения формата. Замена номера версии в заголовке не воспроизводит старый формат.
 
 ## Запреты
 
@@ -25,31 +20,15 @@ alwaysApply: false
 
 ## Как правильно
 
-1. Адресуем фикстуры через `Ssl31SubmodulePaths` / аналог, а не через жёсткие пути.
+1. Находим фикстуру через `Ssl31SubmodulePaths` или аналог. Выбираем объект по нужному свойству независимо от порядка файлов. Для проверки отзыва права ищем роль, у которой это право выдано.
 2. Открываем нужный XML через `XmlGraphReader.parse(...)`, извлекаем интересующие узлы
    через `descendantsLocal` / `firstChildLocal`, и **вход парсера берём из реального файла**.
 3. Проверяем контракт парсера/билдера на множестве реальных значений, а не на одной строке.
 4. Если для теста требуется правка дерева — **копия в `@TempDir`**, индекс submodule не трогаем.
 
-## Пример
-
-```java
-// ❌ BAD — фикстуры в коде
-assertThat(MetadataRefParser.normalizeMdObjectRef("Catalog._ДемоОрганизации"))
-  .contains("Catalog._ДемоОрганизации");
-
-// ✅ GOOD — данные из ssl31
-Path xml = Ssl31SubmodulePaths.projectRoot()
-  .resolve("src/cf/Subsystems/_ДемоАнкетирование/Subsystems/Респонденты.xml");
-Document doc = XmlGraphReader.parse(xml);
-List<String> refs = XmlGraphReader.descendantsLocal(doc.getDocumentElement(), "Item").stream()
-  .filter(e -> "MDObjectRef".equals(stripPrefix(e.getAttributeNS(XSI_NS, "type"))))
-  .map(XmlGraphReader::text).filter(Objects::nonNull).toList();
-assertThat(refs).isNotEmpty();
-for (String raw : refs) {
-  assertThat(MetadataRefParser.normalizeMdObjectRef(raw)).as(raw).isPresent();
-}
-```
+Пример — [MetadataRefParserTest.mdObjectRefsFromNestedSubsystemContent](../../src/test/java/io/github/yellowhammer/designerxml/cf/MetadataRefParserTest.java).
+Тест находит XML вложенной подсистемы, извлекает из элементов `Item` ссылки типа `MDObjectRef` и
+для каждой проверяет разбор через `MetadataRefParser.normalizeMdObjectRef`, тип объекта и непустое имя.
 
 ## Исключения
 
@@ -60,10 +39,7 @@ for (String raw : refs) {
 - **Юнит-тест чистой утилиты без I/O** (без типов/имён метаданных) может использовать
   литералы — но не путайте такие утилиты с парсерами Designer XML.
 - **Интеграционные тесты сборки графа** (`ProjectMetadataGraphBuilderTest` и подобные),
-  которые прогоняют весь billder против полного корпуса ssl_3_1 и проверяют
+  которые строят граф по всей выгрузке ssl_3_1 и проверяют
   итоговые рёбра/узлы, могут называть конкретные ключи (`"Catalog.X"`,
   `"Document.Y"`) в **assertions** — но не в качестве входных данных; входом
   всегда служит реальная выгрузка через `Ssl31SubmodulePaths`.
-
-**Связанные правила:** `fixture-ssl31-policy.mdc`, `empty-configuration-reference.mdc`,
-`evolution-no-legacy.mdc`.

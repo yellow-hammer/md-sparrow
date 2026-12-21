@@ -1,9 +1,3 @@
----
-description: Стиль Java, Javadoc, LGPL для md-sparrow
-globs: "**/*.java"
-alwaysApply: false
----
-
 # Стиль кода (Java)
 
 ## Проект
@@ -27,5 +21,3 @@ alwaysApply: false
 
 - Некорректные аргументы: **`IllegalArgumentException`** с коротким понятным текстом (без «детских» подсказок и лишнего тона).
 - Не смешивать в одном классе ответственности «низкий JAXB» и «высокий cf» без нужды — ориентир на текущую раскладку пакетов.
-
-**Эволюция:** `.cursor/rules/evolution-no-legacy.mdc`.

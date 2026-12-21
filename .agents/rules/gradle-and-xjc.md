@@ -1,9 +1,3 @@
----
-description: Gradle, XJC, bindings и generated sources в md-sparrow
-globs: "**/*.gradle.kts,**/gradle.properties"
-alwaysApply: false
----
-
 # Gradle и XJC
 
 ## Корень XSD
@@ -28,6 +22,4 @@ alwaysApply: false
 - Новая версия EDT: каталог `schemas/edt/<YYYY.N>/` в submodule; код не меняется.
 - **`prepareEdtSchemas`** → `build/generated/edt-schemas`, в jar `edt-schemas/`: замыкание по ссылкам между схемами от корней `g5.1c.ru.v8.dt.metadata.mdclass.ecore`, `g5.1c.ru.v8.dt.metadata.mdclass.extension.ecore`, `g5.1c.ru.v8.dt.form.ecore`, `g5.1c.ru.v8.dt.distribution.model.ecore`, плюс `index.txt` и `version.txt`. Читает `EdtModel`.
 - **`prepareDesignerTypeSchemas`** → `build/generated/designer-schemas`, в jar `designer-schemas/`: все `*.xsd` самой свежей `schemas/designer/<версия>` и `index.txt`. Читает `DesignerTypeSchemas`.
-- Тесты: `-Pxsd.root` и пути к фикстурам пробрасываются через `systemProperty` в `tasks.test`.
-
-**Эволюция:** `.cursor/rules/evolution-no-legacy.mdc`.
+- Свойства для тестов задаются в `tasks.test`. См. [тестовые данные](../../CONTRIBUTING.md#тестовые-данные).

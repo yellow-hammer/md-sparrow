@@ -1,14 +1,8 @@
----
-description: Политика работы с submodule fixtures/ssl31 (типовая выгрузка)
-globs: "fixtures/ssl31/**"
-alwaysApply: false
----
-
 # Submodule fixtures/ssl31
 
 Это **эталонная типовая выгрузка** для тестов и примеров чтения XML. Не считать её «песочницей» для произвольных правок.
 
-**Структура** корневого `Configuration.xml` (формат файла, блоки по XSD) у ssl31 и у пустой выгрузки **одна и та же** — это не разные «виды» XML. Отличаются **содержимое и дефолты**: ssl31 — типовая большая конфигурация (масса объектов, заполненные свойства); эталон голых объектов и пустой ИБ — **[samples-1c-platform](https://github.com/yellow-hammer/samples-1c-platform)** (`snapshots/<версия>/cf-bare-objects`), см. **`.cursor/rules/empty-configuration-reference.mdc`**. Не использовать ssl31 как образец значений пустой конфигурации; для структуры файла оба валидны.
+Для структуры XML подходит типовая выгрузка. Значения по умолчанию и эталоны для новых объектов сверяй с [пустой конфигурацией](../../AGENTS.md#пустая-конфигурация) и [samples-1c-platform](https://github.com/yellow-hammer/samples-1c-platform).
 
 ## Запреты
 
@@ -22,5 +16,3 @@ alwaysApply: false
 ## Согласование
 
 - Любое намеренное обновление версии фикстуры — отдельный коммит/PR и понимание влияния на тесты md-sparrow.
-
-**Эволюция:** `.cursor/rules/evolution-no-legacy.mdc`.

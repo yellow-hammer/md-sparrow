@@ -29,7 +29,7 @@ git submodule update --init --recursive
 Собранный `build/libs/md-sparrow-*-all.jar` запускается напрямую; минимальная версия Java записана в манифесте в атрибуте `X-Required-Java-Version`. Список команд и их параметры выдаёт сама программа:
 
 ```bash
-java -jar build/libs/md-sparrow-0.4.1-all.jar --help
+java -jar build/libs/md-sparrow-*-all.jar --help
 ```
 
 ## Документация
