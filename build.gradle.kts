@@ -273,7 +273,7 @@ dependencies {
     // генерировать классы не нужно, метамодель приходит вместе со схемами
     implementation("org.eclipse.emf:org.eclipse.emf.ecore:2.44.0")
     implementation("org.eclipse.emf:org.eclipse.emf.ecore.xmi:2.36.0")
-    implementation("org.eclipse.emf:org.eclipse.emf.common:2.29.0")
+    implementation("org.eclipse.emf:org.eclipse.emf.common:2.47.0")
 
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
