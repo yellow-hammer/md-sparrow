@@ -263,7 +263,7 @@ dependencies {
     api("jakarta.xml.bind:jakarta.xml.bind-api:4.0.6")
     implementation("org.glassfish.jaxb:jaxb-runtime:4.0.10")
     implementation("info.picocli:picocli:4.7.7")
-    implementation("com.google.code.gson:gson:2.14.0")
+    implementation("com.google.code.gson:gson:2.15.0")
     // Автозаполнение СКД использует ту же модель запроса, что конструктор.
     implementation("org.graalvm.polyglot:polyglot:25.0.3")
     runtimeOnly("org.graalvm.js:js-language:25.0.3")
