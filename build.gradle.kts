@@ -267,7 +267,7 @@ dependencies {
     // Автозаполнение СКД использует ту же модель запроса, что конструктор.
     implementation("org.graalvm.polyglot:polyglot:25.0.3")
     runtimeOnly("org.graalvm.js:js-language:25.0.3")
-    implementation("com.fasterxml.woodstox:woodstox-core:7.1.0")
+    implementation("com.fasterxml.woodstox:woodstox-core:7.3.0")
 
     // Модель формата EDT читается динамически по .ecore из хранилища схем:
     // генерировать классы не нужно, метамодель приходит вместе со схемами
