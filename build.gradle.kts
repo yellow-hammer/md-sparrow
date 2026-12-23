@@ -257,11 +257,11 @@ val modelToVersions = versionToModel.entries.groupBy({ it.value }, { it.key })
 
 val xjc = configurations.create("xjc")
 dependencies {
-    xjc("org.glassfish.jaxb:jaxb-xjc:4.0.5")
-    xjc("org.glassfish.jaxb:jaxb-runtime:4.0.6")
+    xjc("org.glassfish.jaxb:jaxb-xjc:4.0.10")
+    xjc("org.glassfish.jaxb:jaxb-runtime:4.0.10")
 
-    api("jakarta.xml.bind:jakarta.xml.bind-api:4.0.2")
-    implementation("org.glassfish.jaxb:jaxb-runtime:4.0.5")
+    api("jakarta.xml.bind:jakarta.xml.bind-api:4.0.6")
+    implementation("org.glassfish.jaxb:jaxb-runtime:4.0.10")
     implementation("info.picocli:picocli:4.7.7")
     implementation("com.google.code.gson:gson:2.14.0")
     // Автозаполнение СКД использует ту же модель запроса, что конструктор.
