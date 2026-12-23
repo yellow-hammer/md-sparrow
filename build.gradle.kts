@@ -265,7 +265,7 @@ dependencies {
     implementation("info.picocli:picocli:4.7.7")
     implementation("com.google.code.gson:gson:2.15.0")
     // Автозаполнение СКД использует ту же модель запроса, что конструктор.
-    implementation("org.graalvm.polyglot:polyglot:25.0.3")
+    implementation("org.graalvm.polyglot:polyglot:25.6.5.1")
     runtimeOnly("org.graalvm.js:js-language:25.0.3")
     implementation("com.fasterxml.woodstox:woodstox-core:7.3.0")
 
