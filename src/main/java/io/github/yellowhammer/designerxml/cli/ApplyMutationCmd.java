@@ -1074,6 +1074,20 @@ final class ApplyMutationCmd implements Callable<Integer> {
           p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.variant, "variant"), structureMove);
         return "OK";
       }
+      case "cf-dcs-set-user-field":
+      case "cf-dcs-set-user-setting": {
+        java.util.Map<String, Object> update = new Gson().fromJson(
+          p.req(p.payloadJson, "payloadJson"),
+          new com.google.gson.reflect.TypeToken<java.util.Map<String, Object>>() { }.getType());
+        if ("cf-dcs-set-user-field".equals(p.op)) {
+          DcsSettingsEdit.setUserField(
+            p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.variant, "variant"), update);
+        } else {
+          DcsSettingsEdit.setUserSetting(
+            p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.variant, "variant"), update);
+        }
+        return "OK";
+      }
       case "cf-dcs-set-selection": {
         java.util.Map<String, Object> selectionItems = new Gson().fromJson(
           p.req(p.payloadJson, "payloadJson"),

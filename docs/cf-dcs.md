@@ -441,6 +441,8 @@
 | `cf-dcs-remove-structure-item` | `variant`, `payloadJson` `{path}` | узел вырезается целыми строками с потомками; пустой путь (корень настроек) — отказ |
 | `cf-dcs-move-structure-item` | `variant`, `payloadJson` `{path, newIndex}` | байтовая перестановка строк в пределах своей коллекции; номер вне границ — отказ |
 | `cf-dcs-set-group-fields` | `variant`, `payloadJson` `{path, items}` | поля группировки целиком, каждое — полной пятёркой `GroupItemField`; узел не группировка — отказ |
+| `cf-dcs-set-user-field` | `variant`, `payloadJson` с `dataPath`, `title`, `detailExpression`, `totalExpression` | выражение пользовательского поля. Для создания передайте `create: true`. При переименовании меняется заголовок, ссылки остаются на прежнем пути |
+| `cf-dcs-set-user-setting` | `variant`, `payloadJson` с `userSettingID` | обновляет переданные `viewMode` и `userSettingPresentation` у одной настройки |
 | `cf-dcs-set-selection` | `variant`, `payloadJson` `{path, items}` | выбранные поля целиком со сплайсом только изменённого |
 | `cf-dcs-set-order` | `variant`, `payloadJson` `{path, items}` | сортировка целиком со сплайсом; у таблицы и диаграммы секции нет — отказ |
 | `cf-dcs-set-filter` | `variant`, `payloadJson` `{path, items}` | отбор целиком со сплайсом: сравнения с повторяемым `right`, группы с вложенными `items` рекурсивно |
