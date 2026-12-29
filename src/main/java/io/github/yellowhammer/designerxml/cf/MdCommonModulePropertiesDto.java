@@ -35,6 +35,8 @@ public final class MdCommonModulePropertiesDto {
   public boolean externalConnection;
   public boolean clientOrdinaryApplication;
   public boolean client;
+  /** В выгрузке присутствует самостоятельное свойство Client, в том числе со значением false. */
+  public boolean clientSpecified;
   public boolean serverCall;
   public boolean privileged;
   public String returnValuesReuse;

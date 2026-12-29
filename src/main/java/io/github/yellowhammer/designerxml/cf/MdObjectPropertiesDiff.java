@@ -116,10 +116,11 @@ public final class MdObjectPropertiesDiff {
     if (!namedChildrenEqual(a, b)) {
       return false;
     }
-    if (!listStringEquals(a.nestedSubsystems, b.nestedSubsystems)) {
+    if (!listStringEquals(a.nestedSubsystems, b.nestedSubsystems)
+      || !Objects.equals(a.picture, b.picture) || !Objects.equals(a.explanations, b.explanations)) {
       return false;
     }
-    if (!listStringEquals(a.contentRefs, b.contentRefs)) {
+    if (!listStringEquals(a.contentRefs, b.contentRefs) || !MdFlatDtoSupport.equalsFlat(a.valueType, b.valueType, false)) {
       return false;
     }
     if (!scalarsEqual(a.scalars, b.scalars)) {
@@ -177,7 +178,8 @@ public final class MdObjectPropertiesDiff {
     if (!namedChildrenEqual(v, e)) {
       return false;
     }
-    if (!listStringEquals(v.nestedSubsystems, e.nestedSubsystems)
+    if (!Objects.equals(v.picture, e.picture) || !Objects.equals(v.explanations, e.explanations)
+      || !listStringEquals(v.nestedSubsystems, e.nestedSubsystems)
       || !listStringEquals(v.contentRefs, e.contentRefs)) {
       return false;
     }
@@ -258,10 +260,11 @@ public final class MdObjectPropertiesDiff {
     if (!namedChildrenEqual(a, b)) {
       return false;
     }
-    if (!listStringEquals(a.nestedSubsystems, b.nestedSubsystems)) {
+    if (!listStringEquals(a.nestedSubsystems, b.nestedSubsystems)
+      || !Objects.equals(a.picture, b.picture) || !Objects.equals(a.explanations, b.explanations)) {
       return false;
     }
-    if (!listStringEquals(a.contentRefs, b.contentRefs)) {
+    if (!listStringEquals(a.contentRefs, b.contentRefs) || !MdFlatDtoSupport.equalsFlat(a.valueType, b.valueType, false)) {
       return false;
     }
     if (!scalarsEqual(a.scalars, b.scalars)) {
@@ -557,6 +560,9 @@ public final class MdObjectPropertiesDiff {
     boolean props =
       !Objects.equals(baseline.synonym, incoming.synonym)
         || !Objects.equals(baseline.comment, incoming.comment)
+        || !Objects.equals(baseline.explanations, incoming.explanations)
+        || !Objects.equals(baseline.picture, incoming.picture)
+        || !scalarsEqual(baseline.scalars, incoming.scalars)
         || !listStringEquals(baseline.contentRefs, incoming.contentRefs);
     return new ChangeMask(props, child);
   }
@@ -691,6 +697,10 @@ public final class MdObjectPropertiesDiff {
   /** Свойства палитры узла состава: подсказка и перечислимые флаги. */
   private static boolean paletteEquals(MdNamedPropertyDto x, MdNamedPropertyDto y) {
     return Objects.equals(x.toolTip, y.toolTip)
+      && Objects.equals(x.multiLine, y.multiLine)
+      && Objects.equals(x.extendedEdit, y.extendedEdit)
+      && Objects.equals(x.format, y.format)
+      && Objects.equals(x.editFormat, y.editFormat)
       && Objects.equals(x.fillChecking, y.fillChecking)
       && Objects.equals(x.indexing, y.indexing)
       && Objects.equals(x.fullTextSearch, y.fullTextSearch)

@@ -55,8 +55,10 @@ import com.google.gson.Gson;
 
 import io.github.yellowhammer.designerxml.cf.MdContentMemberDto;
 import io.github.yellowhammer.designerxml.cf.MdNamedPropertyDto;
+import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesJsonCoalesce;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.MdTypeDescriptionDto;
+import io.github.yellowhammer.designerxml.cf.ObjectComposition;
 
 /**
  * Точечная запись свойств объекта 1С:EDT.
@@ -136,6 +138,8 @@ public final class EdtObjectWriter {
     EdtObjectReader.EdtNode node = EdtObjectReader.read(objectMdo);
     EClass eClass = model.classOf(node.kind());
     MdObjectPropertiesDto baseline = EdtObjectProperties.readDto(objectMdo, model);
+    MdObjectPropertiesJsonCoalesce.mergeSubsystem(dto, baseline);
+    ObjectComposition.checkDocumentLinks(objectMdo, baseline, dto);
     return apply(objectMdo, changes(baseline, dto, node, eClass, model), eClass, model);
   }
 
@@ -145,7 +149,7 @@ public final class EdtObjectWriter {
    * @param node узел, которому свойство принадлежит; {@code null} у самого объекта
    * @param name имя свойства
    * @param value новое значение в написании формата
-   * @param localized свойство записано парами язык-значение
+   * @param language код языка перевода, null у обычного свойства
    * @param type описание типа, если свойство - тип; иначе {@code null}
    * @param values значения свойства-списка, по элементу на значение
    * @param members элементы состава из узлов в написании файла
@@ -154,27 +158,27 @@ public final class EdtObjectWriter {
       NodeRef node,
       String name,
       String value,
-      boolean localized,
+      String language,
       MdTypeDescriptionDto type,
       List<String> values,
       List<MdContentMemberDto> members) {
 
     Change(NodeRef node, String name, String value, boolean localized) {
-      this(node, name, value, localized, null, null, null);
+      this(node, name, value, localized, null);
     }
 
     Change(NodeRef node, String name, String value, boolean localized, MdTypeDescriptionDto type) {
-      this(node, name, value, localized, type, null, null);
+      this(node, name, value, localized ? ConfigurationLanguage.current() : null, type, null, null);
     }
 
     /** Свойство-список объекта: все прежние значения уходят, новые встают на их место. */
     static Change list(String name, List<String> values) {
-      return new Change(null, name, "", false, null, values, null);
+      return new Change(null, name, "", null, null, values, null);
     }
 
     /** Состав объекта из узлов: весь состав пишется заново. */
     static Change members(String name, List<MdContentMemberDto> members) {
-      return new Change(null, name, "", false, null, null, members);
+      return new Change(null, name, "", null, null, null, members);
     }
 
     boolean isList() {
@@ -263,12 +267,31 @@ public final class EdtObjectWriter {
       EdtObjectReader.EdtNode node,
       EClass eClass,
       EdtModel model) {
-    List<Change> changes = new ArrayList<>(nodeChanges(baseline, dto, model));
+    List<Change> changes = new ArrayList<>(nodeChanges(baseline, dto, node.kind(), model));
     if (dto.synonym != null && !dto.synonym.equals(baseline.synonym)) {
       changes.add(new Change(null, "synonym", dto.synonym, true));
     }
     if (dto.comment != null && !dto.comment.equals(baseline.comment)) {
       changes.add(new Change(null, "comment", dto.comment, false));
+    }
+    if (("FilterCriterion".equals(node.kind()) || "DefinedType".equals(node.kind())) && dto.valueType != null) {
+      Change type = typeChange(null, TYPE, dto.valueType, baseline.valueType);
+      if (type != null) {
+        changes.add(type);
+      }
+    }
+    if ("subsystem".equals(baseline.kind)) {
+      var languages = new LinkedHashSet<>(baseline.explanations.keySet());
+      languages.addAll(dto.explanations.keySet());
+      for (String code : languages) {
+        String text = dto.explanations.get(code);
+        if (!Objects.equals(text, baseline.explanations.get(code))) {
+          changes.add(new Change(null, "explanation", text, code, null, null, null));
+        }
+      }
+      if (!Objects.equals(dto.picture, baseline.picture)) {
+        changes.add(new Change(null, "picture", dto.picture, false));
+      }
     }
     Object bridge = bridge(dto);
     changes.addAll(scalarChanges(baseline, dto, eClass));
@@ -405,6 +428,7 @@ public final class EdtObjectWriter {
   private static List<Change> nodeChanges(
       MdObjectPropertiesDto baseline,
       MdObjectPropertiesDto dto,
+      String ownerClass,
       EdtModel model) {
     List<Change> changes = new ArrayList<>();
     for (Field field : MdObjectPropertiesDto.class.getFields()) {
@@ -422,7 +446,7 @@ public final class EdtObjectWriter {
           "Состав объекта правится своими командами: " + field.getName());
       }
       String feature = EdtContractNames.feature(field.getName());
-      String nodeClass = classOfNode(model, dto.kind, feature);
+      String nodeClass = classOfNode(model, ownerClass, feature);
       for (int index = 0; index < wanted.size(); index++) {
         NodeRef node = new NodeRef(feature, written.get(index).name, null);
         changes.addAll(nodeChanges(node, written.get(index), wanted.get(index), model, nodeClass));
@@ -486,6 +510,9 @@ public final class EdtObjectWriter {
     if (value instanceof MdTypeDescriptionDto description) {
       return typeChange(ref, field.getName(), description, was);
     }
+    if (value instanceof Boolean && was instanceof Boolean) {
+      return new Change(ref, field.getName(), value.toString(), false);
+    }
     if (field.getType() != String.class) {
       return null;
     }
@@ -507,8 +534,10 @@ public final class EdtObjectWriter {
    * перечислимых свойств лежат именно там.
    */
   private static String classOfNode(EdtModel model, String ownerClass, String feature) {
-    String owner = ownerClass == null ? "" : Character.toUpperCase(ownerClass.charAt(0)) + ownerClass.substring(1);
-    for (EdtModel.Composition item : model.composition(owner)) {
+    if (ownerClass == null) {
+      return null;
+    }
+    for (EdtModel.Composition item : model.composition(ownerClass)) {
       if (item.feature().equals(feature)) {
         return item.objectType();
       }
@@ -740,11 +769,14 @@ public final class EdtObjectWriter {
     List<EdtObjectRegions.Region> regions = owner == null
         ? EdtObjectRegions.properties(xml, change.name())
         : EdtObjectRegions.nested(xml, owner, change.name());
-    if (change.localized()) {
+    if (change.language() != null) {
       return localizedEdit(xml, change, regions, order, owner, model);
     }
     EdtObjectRegions.Region region = first(regions);
     if (region.found()) {
+      if (change.node() == null && "picture".equals(change.name()) && change.value().isEmpty()) {
+        return removeElement(xml, region);
+      }
       return new Edit(region.start(), region.end(), element(xml, change, indent(xml, region.start()), model));
     }
 
@@ -773,8 +805,11 @@ public final class EdtObjectWriter {
       EdtObjectRegions.Region owner,
       EdtModel model) throws XMLStreamException {
     EdtObjectRegions.Region mine =
-        EdtObjectRegions.byKey(xml, regions, ConfigurationLanguage.current());
+        EdtObjectRegions.byKey(xml, regions, change.language());
     if (mine.found()) {
+      if (change.value() == null) {
+        return removeElement(xml, mine);
+      }
       EdtObjectRegions.Region value = EdtObjectRegions.childRegion(xml, mine, "value");
       return value.found()
           ? new Edit(value.start(), value.end(), "<value>" + escape(change.value()) + "</value>")
@@ -986,20 +1021,34 @@ public final class EdtObjectWriter {
     return regions.isEmpty() ? EdtObjectRegions.MISSING : regions.get(0);
   }
 
+  private static Edit removeElement(String xml, EdtObjectRegions.Region region) {
+    int start = EdtObjectRegions.lineStart(xml, region.start());
+    if (xml.substring(start, region.start()).isBlank() && xml.startsWith(eol(xml), region.end())) {
+      return new Edit(start, region.end() + eol(xml).length(), "");
+    }
+    return new Edit(region.start(), region.end(), "");
+  }
+
   /** Разметка свойства: многоязычная строка и описание типа занимают несколько строк. */
   private static String element(String xml, Change change, String indent, EdtModel model) {
     if (change.type() != null) {
       return EdtTypeDescription.render(change.type(), change.name(), model, indent, eol(xml));
     }
     String value = escape(change.value());
-    if (!change.localized()) {
+    if (change.node() == null && "picture".equals(change.name())) {
+      String xsi = xml.contains("xmlns:xsi=") ? "" : " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"";
+      String core = xml.contains("xmlns:core=") ? "" : " xmlns:core=\"http://g5.1c.ru/v8/dt/mcore\"";
+      return "<picture" + xsi + core + " xsi:type=\"core:PictureRef\">" + eol(xml)
+          + indent + INDENT + "<picture>" + value + "</picture>" + eol(xml) + indent + "</picture>";
+    }
+    if (change.language() == null) {
       return "<%s>%s</%s>".formatted(change.name(), value, change.name());
     }
     String eol = eol(xml);
     return new StringBuilder()
         .append("<").append(change.name()).append(">").append(eol)
         .append(indent).append(INDENT)
-        .append("<key>").append(ConfigurationLanguage.current()).append("</key>").append(eol)
+        .append("<key>").append(change.language()).append("</key>").append(eol)
         .append(indent).append(INDENT).append("<value>").append(value).append("</value>").append(eol)
         .append(indent).append("</").append(change.name()).append(">")
         .toString();

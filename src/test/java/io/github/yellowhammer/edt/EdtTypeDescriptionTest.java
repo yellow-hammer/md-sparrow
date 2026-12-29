@@ -146,6 +146,8 @@ class EdtTypeDescriptionTest {
     // Список значений схема ядра зовёт с суффиксом
     assertThat(EdtTypeDescription.designerType("ValueList").text()).isEqualTo("v8:ValueListType");
     assertThat(EdtTypeDescription.designerType("Picture").text()).isEqualTo("v8ui:Picture");
+    assertThat(EdtTypeDescription.designerType("Chart").text()).isEqualTo("chart:Chart");
+    assertThat(EdtTypeDescription.edtType("chart:Chart")).isEqualTo("Chart");
     assertThat(EdtTypeDescription.designerType("FormattedString").text()).isEqualTo("v8ui:FormattedString");
     // Типы компоновки данных EDT пишет с приставкой, а схема - без неё
     assertThat(EdtTypeDescription.designerType("DataCompositionSettingsComposer").text())

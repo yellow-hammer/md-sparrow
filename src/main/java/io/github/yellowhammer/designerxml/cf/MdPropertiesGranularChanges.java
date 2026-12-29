@@ -36,6 +36,12 @@ final class MdPropertiesGranularChanges {
     this.out = out;
   }
 
+  void type(String localName, MdTypeDescriptionDto baseline, MdTypeDescriptionDto incoming) {
+    if (!MdFlatDtoSupport.equalsFlat(baseline, incoming, false)) {
+      add(localName, MdTypeDescriptionSerial.typeElement(localName, incoming));
+    }
+  }
+
   void text(String localName, String baseline, String incoming) {
     if (!Objects.equals(baseline, incoming)) {
       add(localName, MdCatalogPropertiesGranularSerial.textElement(

@@ -43,6 +43,7 @@ public final class MdCommonModulePropertiesBridge {
     d.server = JaxbReflect.getBooleanOptional(p, "isServer");
     d.externalConnection = JaxbReflect.getBooleanOptional(p, "isExternalConnection");
     d.clientOrdinaryApplication = JaxbReflect.getBooleanOptional(p, "isClientOrdinaryApplication");
+    d.clientSpecified = JaxbReflect.getOptional(p, "isClient") != null;
     d.client = JaxbReflect.getBooleanOptional(p, "isClient");
     d.serverCall = JaxbReflect.getBooleanOptional(p, "isServerCall");
     d.privileged = JaxbReflect.getBooleanOptional(p, "isPrivileged");

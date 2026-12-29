@@ -85,12 +85,20 @@ public final class EdtObjectProperties {
     EClass eClass = model.classOf(node.kind());
 
     MdObjectPropertiesDto dto = new MdObjectPropertiesDto();
-    dto.kind = decapitalize(node.kind());
+    dto.kind = EdtContractNames.objectKind(node.kind());
     dto.internalName = node.name();
     dto.synonym = EdtPropertyValues.localized(node, "synonym");
     dto.comment = node.property("comment");
     dto.languageCode = ConfigurationLanguage.current();
     dto.localStringProperties = LocalStringProperties.forResponse();
+    if ("subsystem".equals(dto.kind)) {
+      dto.languageCodes = ConfigurationLanguage.codesOf(objectMdo);
+      dto.explanations = new java.util.LinkedHashMap<>();
+      for (EdtNode item : node.list("explanation")) {
+        dto.explanations.put(item.property("key"), item.property("value"));
+      }
+      dto.picture = node.list("picture").stream().findFirst().map(item -> item.property("picture")).orElse("");
+    }
 
     dto.objectBelonging = blankToNull(node.property("objectBelonging"));
     dto.propertyStates = extensionStates(node);
@@ -99,6 +107,12 @@ public final class EdtObjectProperties {
     // Свойства вида без своего блока контракт держит словарём, как и выгрузка
     if (bridge == null) {
       EdtScalarProperties.read(dto, node, eClass);
+    }
+    if ("FilterCriterion".equals(node.kind()) || "DefinedType".equals(node.kind())) {
+      dto.valueType = EdtTypeDescription.read(node, "type", model);
+      if (dto.valueType == null) {
+        dto.valueType = new MdTypeDescriptionDto();
+      }
     }
     fillRefLists(dto, node, eClass, bridge);
     dto.contentMembers = EdtCommonAttributeContent.read(node, eClass);
@@ -262,9 +276,11 @@ public final class EdtObjectProperties {
       String name = field.getName();
       Class<?> type = field.getType();
       if (type == boolean.class || type == Boolean.class) {
-        field.set(target, EdtPropertyValues.flag(node, eClass, name));
+        if (type == boolean.class || (eClass != null && eClass.getEStructuralFeature(name) != null)) {
+          field.set(target, EdtPropertyValues.flag(node, eClass, name));
+        }
       } else if (type == List.class && field.getGenericType().getTypeName().endsWith("<java.lang.String>")) {
-        field.set(target, EdtPropertyValues.list(node, name));
+        field.set(target, new ArrayList<>(EdtPropertyValues.list(node, name)));
       } else if (type == MdTypeDescriptionDto.class) {
         MdTypeDescriptionDto description = EdtTypeDescription.read(node, name, model);
         // Тип без узла в файле пуст, как у общей команды без параметра; у конфигуратора это пустой элемент
@@ -319,7 +335,6 @@ public final class EdtObjectProperties {
     return dto;
   }
 
-  /** Вид объекта в терминах контракта: {@code Catalog} - {@code catalog}. */
   /**
    * Состояния свойств заимствованного узла из его блока {@code extension}:
    * {@code Checked} контролируется, {@code Extended} изменено расширением.
@@ -343,9 +358,5 @@ public final class EdtObjectProperties {
 
   private static String blankToNull(String value) {
     return value == null || value.isBlank() ? null : value;
-  }
-
-  private static String decapitalize(String kind) {
-    return kind.isEmpty() ? kind : Character.toLowerCase(kind.charAt(0)) + kind.substring(1);
   }
 }

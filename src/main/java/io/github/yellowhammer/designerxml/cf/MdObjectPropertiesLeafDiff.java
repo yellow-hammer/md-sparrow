@@ -422,6 +422,22 @@ public final class MdObjectPropertiesLeafDiff {
       out.add(GranularPatchChange.namedChild(childContainerLocal, y.name, "ToolTip",
         MdCatalogPropertiesGranularSerial.localStringElement("ToolTip", y.toolTip)));
     }
+    if (!Objects.equals(x.format, y.format)) {
+      out.add(GranularPatchChange.namedChild(childContainerLocal, y.name, "Format",
+        MdCatalogPropertiesGranularSerial.localStringElement("Format", y.format)));
+    }
+    if (!Objects.equals(x.editFormat, y.editFormat)) {
+      out.add(GranularPatchChange.namedChild(childContainerLocal, y.name, "EditFormat",
+        MdCatalogPropertiesGranularSerial.localStringElement("EditFormat", y.editFormat)));
+    }
+    if (x.extendedEdit != null && y.extendedEdit != null && !x.extendedEdit.equals(y.extendedEdit)) {
+      out.add(GranularPatchChange.namedChild(childContainerLocal, y.name, "ExtendedEdit",
+        MdCatalogPropertiesGranularSerial.boolElement("ExtendedEdit", y.extendedEdit)));
+    }
+    if (x.multiLine != null && y.multiLine != null && !x.multiLine.equals(y.multiLine)) {
+      out.add(GranularPatchChange.namedChild(childContainerLocal, y.name, "MultiLine",
+        MdCatalogPropertiesGranularSerial.boolElement("MultiLine", y.multiLine)));
+    }
     appendNamedChildEnum(childContainerLocal, y.name, "FillChecking", x.fillChecking, y.fillChecking, out);
     appendNamedChildEnum(childContainerLocal, y.name, "Indexing", x.indexing, y.indexing, out);
     appendNamedChildEnum(childContainerLocal, y.name, "FullTextSearch", x.fullTextSearch, y.fullTextSearch, out);
@@ -545,6 +561,10 @@ public final class MdObjectPropertiesLeafDiff {
         "RegisterRecords",
         MdCatalogPropertiesGranularSerial.mdListTypeRefsElement("RegisterRecords", incoming.registerRecords)));
     }
+    if (("filterCriterion".equals(incoming.kind) || "definedType".equals(incoming.kind)) && incoming.valueType != null
+      && !MdFlatDtoSupport.equalsFlat(baseline.valueType, incoming.valueType, false)) {
+      out.add(GranularPatchChange.objectProperty("Type", MdTypeDescriptionSerial.typeElement("Type", incoming.valueType)));
+    }
     if ("filterCriterion".equals(incoming.kind)
       && !MdObjectPropertiesDiff.listStringEquals(baseline.contentRefs, incoming.contentRefs)) {
       out.add(GranularPatchChange.objectProperty(
@@ -598,6 +618,20 @@ public final class MdObjectPropertiesLeafDiff {
       out.add(GranularPatchChange.objectProperty(
         "Content",
         MdCatalogPropertiesGranularSerial.mdListTypeRefsElement("Content", incoming.contentRefs)));
+    }
+    if (!Objects.equals(baseline.explanations, incoming.explanations)) {
+      String element = "<Explanation/>";
+      for (var entry : incoming.explanations.entrySet()) {
+        element = LocalStringElement.merge("Explanation", element, entry.getKey(),
+          MdCatalogPropertiesGranularSerial.escapeXml(entry.getValue()));
+      }
+      out.add(GranularPatchChange.objectProperty("Explanation", element));
+    }
+    if (!Objects.equals(baseline.picture, incoming.picture)) {
+      String element = incoming.picture.isEmpty() ? "<Picture/>"
+        : "<Picture><xr:Ref>" + MdCatalogPropertiesGranularSerial.escapeXml(incoming.picture)
+          + "</xr:Ref><xr:LoadTransparent>false</xr:LoadTransparent></Picture>";
+      out.add(GranularPatchChange.objectProperty("Picture", element));
     }
     appendScalarChanges(baseline, incoming, out);
     return out;

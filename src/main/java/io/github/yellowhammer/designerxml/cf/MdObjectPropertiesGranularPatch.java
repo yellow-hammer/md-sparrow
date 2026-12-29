@@ -141,7 +141,9 @@ public final class MdObjectPropertiesGranularPatch {
           reps.add(new XmlGranularPatch.Replacement(place.at(), place.at(), insertion));
           continue;
         }
-        String element = mergedLocalString(
+        // Пояснение подсистемы уже содержит все переводы. Обычное поле меняет один язык.
+        String element = "subsystem".equals(incoming.kind) && "Explanation".equals(ch.mdElementLocalName())
+          ? ch.replacementElementXml() : mergedLocalString(
           xmlUtf8.substring(reg.start(), reg.end()), ch.mdElementLocalName(),
           ch.replacementElementXml(), languageCode);
         String replacement = XmlGranularPatch.formatReplacementPreservingIndent(

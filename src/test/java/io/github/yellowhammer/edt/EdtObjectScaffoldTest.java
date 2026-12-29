@@ -182,7 +182,16 @@ class EdtObjectScaffoldTest {
       String name = EdtObjectScaffold.addWithNextAvailableName(configuration(root), model, kind);
       Path mdo = root.resolve(kind.cfSubdir()).resolve(name).resolve(name + ".mdo");
       assertThat(mdo).as(kind.name()).exists();
-      assertThat(EdtObjectProperties.readDto(mdo, model).internalName).as(kind.name()).isEqualTo(name);
+      var properties = EdtObjectProperties.readDto(mdo, model);
+      assertThat(properties.internalName).as(kind.name()).isEqualTo(name);
+      var structure = EdtObjectStructure.read(mdo, model);
+      assertThat(structure.kind).as(kind.name()).isEqualTo(properties.kind);
+      switch (kind) {
+        case HTTP_SERVICE -> assertThat(properties.kind).isEqualTo("httpService");
+        case WS_REFERENCE -> assertThat(properties.kind).isEqualTo("wsReference");
+        case XDTO_PACKAGE -> assertThat(properties.kind).isEqualTo("xdtoPackage");
+        default -> { }
+      }
       assertThat(names(root, kind.configurationXmlTag())).as(kind.name()).contains(name);
     }
   }
@@ -521,7 +530,11 @@ class EdtObjectScaffoldTest {
     for (MdObjectAddType kind : MdObjectAddType.values()) {
       if (kind.existsIn(version) && model.classOf(kind.configurationXmlTag()) != null) {
         String name = EdtObjectScaffold.addWithNextAvailableName(configuration(root), model, kind);
-        assertThat(root.resolve(kind.cfSubdir()).resolve(name)).as("%s в %s", kind, version).isDirectory();
+        Path added = EdtLayout.objectMdo(root, kind.configurationXmlTag(), name).orElseThrow();
+        assertThat(EdtObjectProperties.readDto(added, model).internalName).as("%s в %s", kind, version).isEqualTo(name);
+        EdtObjectMutations.delete(configuration(root), added, kind.configurationXmlTag(), name);
+        assertThat(root.resolve(kind.cfSubdir()).resolve(name)).as("%s в %s", kind, version).doesNotExist();
+        assertThat(names(root, kind.configurationXmlTag())).doesNotContain(name);
         continue;
       }
       String before = Files.readString(configuration(root), StandardCharsets.UTF_8);

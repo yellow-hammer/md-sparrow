@@ -287,6 +287,13 @@ public final class MdObjectChildMutations {
     reorderRegisterChildren(objectXml, version, "Resource", "Ресурс", order);
   }
 
+  /** Перемещает существующие узлы плана счетов, сохраняя их идентификаторы. */
+  public static void reorderAccountingFlags(Path objectXml, SchemaVersion version, List<String> order,
+      boolean extDimension) throws IOException, JAXBException {
+    reorderRegisterChildren(objectXml, version, extDimension ? "ExtDimensionAccountingFlag" : "AccountingFlag",
+      extDimension ? "Признак учёта субконто" : "Признак учёта", order);
+  }
+
   /** Добавляет признак учёта плана счетов: тип Булево обязателен формату. */
   public static void addAccountingFlag(Path objectXml, SchemaVersion version, String newName)
     throws IOException, JAXBException {

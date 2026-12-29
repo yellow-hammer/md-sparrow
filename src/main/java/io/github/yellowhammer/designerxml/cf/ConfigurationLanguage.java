@@ -80,6 +80,35 @@ public final class ConfigurationLanguage {
     return CACHE.computeIfAbsent(cacheKey(configuration), key -> read(configuration));
   }
 
+  /**
+   * Языки конфигурации для редактирования переводов.
+   *
+   * @param objectFile описание объекта
+   * @return коды языков, начиная с основного
+   * @throws IOException если описание проекта недоступно
+   */
+  public static java.util.List<String> codesOf(Path objectFile) throws IOException {
+    var codes = new java.util.LinkedHashSet<String>();
+    codes.add(codeOf(objectFile));
+    Path configuration = configurationFile(objectFile.toAbsolutePath().normalize());
+    if (configuration != null && configuration.getFileName().toString().endsWith(".mdo")) {
+      Matcher blocks = EDT_LANGUAGE.matcher(Files.readString(configuration));
+      while (blocks.find()) {
+        codes.add(element(blocks.group(), "languageCode"));
+      }
+    } else if (configuration != null) {
+      Path languages = configuration.resolveSibling(CfLayout.LANGUAGES_DIR);
+      if (Files.isDirectory(languages)) {
+        try (var files = Files.list(languages)) {
+          files.filter(file -> file.getFileName().toString().endsWith(".xml")).sorted()
+              .map(file -> XmlElementTextReader.read(file, "LanguageCode")).forEach(codes::add);
+        }
+      }
+    }
+    codes.remove("");
+    return java.util.List.copyOf(codes);
+  }
+
   /** Язык текущей операции: он один на всю операцию, от чтения до проверки записи. */
   private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
 

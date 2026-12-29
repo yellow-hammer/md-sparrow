@@ -195,6 +195,7 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-md-standard-attributes-get",
     "cf-md-characteristics-options",
     "cf-object-composition-get",
+    "cf-filter-criterion-fields",
     "cf-md-subsystem-command-interface-get",
     "external-artifact-properties-get",
     "cf-form-content-get",
@@ -531,6 +532,10 @@ final class ReadJsonCmd implements Callable<Integer> {
           model.put("allowedCommands", SubsystemCommandInterfaceFile.allowedCommands(subsystemXml, defaults, p.roles));
         }
         return gson.toJson(model);
+      }
+      case "cf-filter-criterion-fields": {
+        Path file = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(ObjectComposition.criterionFields(file, EdtLayout.isObjectFile(file) ? null : p.version()));
       }
       case "cf-object-composition-get": {
         var object = p.reqPath(p.objectXml, "objectXml");

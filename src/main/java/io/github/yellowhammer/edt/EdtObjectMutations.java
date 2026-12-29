@@ -38,6 +38,7 @@ import java.util.stream.Stream;
 import javax.xml.stream.XMLStreamException;
 
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
+import io.github.yellowhammer.designerxml.cf.DocumentJournalReferences;
 import io.github.yellowhammer.designerxml.cf.UiLabels;
 import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
@@ -83,8 +84,9 @@ public final class EdtObjectMutations {
       String objectType,
       String oldName,
       String newName) throws IOException {
-    if ("ExternalDataSource".equals(objectType) && objectMdo.getFileSystem() == FileSystems.getDefault()) {
-      // Вне CLI источник и его таблицы тоже должны измениться вместе.
+    if (("ExternalDataSource".equals(objectType) || "Document".equals(objectType))
+        && objectMdo.getFileSystem() == FileSystems.getDefault()) {
+      // Вне CLI объект и его ссылки тоже должны измениться вместе.
       try (WriteSession session = WriteSession.open()) {
         renameObject(session.path(configurationMdo), session.path(objectMdo), objectType, oldName, newName);
         session.publish();
@@ -113,6 +115,9 @@ public final class EdtObjectMutations {
     String description = renamed(original, objectType, oldName, newName);
     if ("ExternalDataSource".equals(objectType)) {
       renameTableParents(objectDir, original, oldName, newName);
+    }
+    if ("Document".equals(objectType)) {
+      DocumentJournalReferences.prepare(objectMdo, null, newName).write();
     }
     Files.writeString(objectMdo, description, StandardCharsets.UTF_8);
     Files.move(objectMdo, objectDir.resolve(newName + ".mdo"));
@@ -197,6 +202,7 @@ public final class EdtObjectMutations {
   public static void delete(Path configurationMdo, Path objectMdo, String objectType, String name)
       throws IOException {
     Located object = locate(configurationMdo, objectMdo, objectType, name);
+    DocumentJournalReferences.ensureUnused(objectMdo, null);
     // Сначала состав, потом файлы: как у выгрузки
     Files.writeString(configurationMdo, object.removed(), StandardCharsets.UTF_8);
     deleteDirectory(objectMdo.getParent());

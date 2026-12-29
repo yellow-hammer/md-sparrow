@@ -60,10 +60,7 @@ final class MdSimplePropertiesGranularSerial {
     List<MdObjectPropertiesLeafDiff.GranularPatchChange> out) {
     MdPropertiesGranularChanges c = new MdPropertiesGranularChanges(out);
     c.enumText("ObjectBelonging", b.objectBelonging, i.objectBelonging);
-    if (!MdFlatDtoSupport.equalsFlat(b.type, i.type, false)) {
-      out.add(MdObjectPropertiesLeafDiff.GranularPatchChange.objectProperty(
-        "Type", MdTypeDescriptionSerial.typeElement("Type", i.type)));
-    }
+    c.type("Type", b.type, i.type);
     c.bool("UseStandardCommands", b.useStandardCommands, i.useStandardCommands);
     c.text("DefaultForm", b.defaultForm, i.defaultForm);
     c.localStringRu("ExtendedPresentation", b.extendedPresentation, i.extendedPresentation);
@@ -383,10 +380,7 @@ final class MdSimplePropertiesGranularSerial {
     c.bool("UseStandardCommands", b.useStandardCommands, i.useStandardCommands);
     c.bool("IncludeHelpInContents", b.includeHelpInContents, i.includeHelpInContents);
     c.text("CharacteristicExtValues", b.characteristicExtValues, i.characteristicExtValues);
-    if (!MdFlatDtoSupport.equalsFlat(b.type, i.type, false)) {
-      out.add(MdObjectPropertiesLeafDiff.GranularPatchChange.objectProperty(
-        "Type", MdTypeDescriptionSerial.typeElement("Type", i.type)));
-    }
+    c.type("Type", b.type, i.type);
     c.bool("Hierarchical", b.hierarchical, i.hierarchical);
     c.bool("FoldersOnTop", b.foldersOnTop, i.foldersOnTop);
     c.text("CodeLength", b.codeLength, i.codeLength);
@@ -535,6 +529,7 @@ final class MdSimplePropertiesGranularSerial {
     List<MdObjectPropertiesLeafDiff.GranularPatchChange> out) {
     MdPropertiesGranularChanges c = new MdPropertiesGranularChanges(out);
     c.enumText("ObjectBelonging", b.objectBelonging, i.objectBelonging);
+    c.type("Type", b.type, i.type);
   }
 
   static void appendDocumentNumeratorScalarChanges(
@@ -557,10 +552,7 @@ final class MdSimplePropertiesGranularSerial {
     MdPropertiesGranularChanges c = new MdPropertiesGranularChanges(out);
     c.enumText("ObjectBelonging", b.objectBelonging, i.objectBelonging);
     // У новой подписки источник пустой: <Source/> получает типы целиком
-    if (!MdFlatDtoSupport.equalsFlat(b.source, i.source, false)) {
-      out.add(MdObjectPropertiesLeafDiff.GranularPatchChange.objectProperty(
-        "Source", MdTypeDescriptionSerial.typeElement("Source", i.source)));
-    }
+    c.type("Source", b.source, i.source);
     c.text("Event", b.event, i.event);
     c.text("Handler", b.handler, i.handler);
   }
@@ -587,6 +579,7 @@ final class MdSimplePropertiesGranularSerial {
     List<MdObjectPropertiesLeafDiff.GranularPatchChange> out) {
     MdPropertiesGranularChanges c = new MdPropertiesGranularChanges(out);
     c.enumText("ObjectBelonging", b.objectBelonging, i.objectBelonging);
+    c.type("CommandParameterType", b.commandParameterType, i.commandParameterType);
     c.text("Group", b.group, i.group);
     c.enumText("Representation", b.representation, i.representation);
     c.localStringRu("ToolTip", b.toolTip, i.toolTip);
@@ -604,6 +597,7 @@ final class MdSimplePropertiesGranularSerial {
     List<MdObjectPropertiesLeafDiff.GranularPatchChange> out) {
     MdPropertiesGranularChanges c = new MdPropertiesGranularChanges(out);
     c.enumText("ObjectBelonging", b.objectBelonging, i.objectBelonging);
+    c.type("Type", b.type, i.type);
     c.enumText("AutoUse", b.autoUse, i.autoUse);
     c.enumText("DataSeparation", b.dataSeparation, i.dataSeparation);
     c.enumText("SeparatedDataUse", b.separatedDataUse, i.separatedDataUse);
@@ -620,6 +614,9 @@ final class MdSimplePropertiesGranularSerial {
     c.localStringRu("ToolTip", b.toolTip, i.toolTip);
     c.bool("PasswordMode", b.passwordMode, i.passwordMode);
     c.bool("MultiLine", b.multiLine, i.multiLine);
+    c.bool("ExtendedEdit", b.extendedEdit, i.extendedEdit);
+    c.localStringRu("Format", b.format, i.format);
+    c.localStringRu("EditFormat", b.editFormat, i.editFormat);
     c.text("Mask", b.mask, i.mask);
     c.enumText("QuickChoice", b.quickChoice, i.quickChoice);
     c.enumText("CreateOnInput", b.createOnInput, i.createOnInput);

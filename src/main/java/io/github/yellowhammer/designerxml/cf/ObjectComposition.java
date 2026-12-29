@@ -21,6 +21,7 @@
  */
 package io.github.yellowhammer.designerxml.cf;
 
+import io.github.yellowhammer.designerxml.Cancellation;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.edt.EdtConfigurationLists;
 import io.github.yellowhammer.edt.EdtExchangePlanContent;
@@ -33,15 +34,17 @@ import io.github.yellowhammer.edt.EdtSupportRules;
 import jakarta.xml.bind.JAXBException;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Вхождение объекта в состав функциональных опций, общих реквизитов и планов обмена. */
+/** Вхождение объекта в состав других объектов конфигурации. */
 public final class ObjectComposition {
 
   private static final Pattern CHILD = Pattern.compile(
@@ -57,13 +60,108 @@ public final class ObjectComposition {
   private enum Section {
     functionalOptions("FunctionalOption"),
     commonAttributes("CommonAttribute"),
-    exchangePlans("ExchangePlan");
+    exchangePlans("ExchangePlan"),
+    documentJournals("DocumentJournal"),
+    sequences("Sequence"),
+    recorders("Document");
 
     final String type;
 
     Section(String type) {
       this.type = type;
     }
+  }
+
+  private static void checkTarget(Path object, SchemaVersion version, Section section, ObjectRights.Target target)
+      throws IOException, JAXBException {
+    if ((section == Section.documentJournals || section == Section.sequences) && !"Document".equals(target.kind())) {
+      throw new IllegalArgumentException("Для включения в журнал или последовательность нужен документ.");
+    }
+    if (section == Section.recorders) {
+      boolean supported = switch (target.kind()) {
+        case "AccumulationRegister", "AccountingRegister", "CalculationRegister" -> true;
+        case "InformationRegister" -> "RECORDER_SUBORDINATE".equals(properties(object, target.edt(), version).register.writeMode);
+        default -> false;
+      };
+      if (!supported) {
+        throw new IllegalArgumentException("Для этого объекта нет регистраторов.");
+      }
+    }
+  }
+
+  /**
+   * Проверяет прямую правку списка документов теми же правилами, что и изменение состава из карточки документа.
+   *
+   * @param file файл журнала или последовательности
+   * @param before исходные свойства
+   * @param after свойства для записи
+   * @throws IOException если не удалось прочитать связи
+   */
+  public static void checkDocumentLinks(Path file, MdObjectPropertiesDto before, MdObjectPropertiesDto after)
+      throws IOException {
+    if (before.documentJournal != null && after.documentJournal != null) {
+      checkDocumentLinks(file, before, before.documentJournal.registeredDocuments, after.documentJournal.registeredDocuments);
+    } else if ("sequence".equals(before.kind)) {
+      checkDocumentLinks(file, before, before.documents, after.documents);
+    }
+  }
+
+  private static void checkDocumentLinks(Path file, MdObjectPropertiesDto owner, List<String> before, List<String> after)
+      throws IOException {
+    if (before == null || before.isEmpty() || after == null || before.equals(after)) {
+      return;
+    }
+    var removed = new HashSet<>(before);
+    removed.removeAll(after);
+    if (removed.isEmpty()) {
+      return;
+    }
+    boolean journal = owner.documentJournal != null;
+    if (journal && after.isEmpty() && !AdoptedStates.ADOPTED.equals(owner.objectBelonging)) {
+      throw new IllegalArgumentException("В журнале " + owner.internalName + " должен остаться хотя бы один документ.");
+    }
+    boolean edt = EdtLayout.isObjectFile(file);
+    var root = XmlTextRegions.parse(Files.readString(file));
+    var object = edt ? root : root.child(journal ? "DocumentJournal" : "Sequence");
+    if (object == null) {
+      throw new IllegalArgumentException("Не удалось проверить связи документов в " + owner.internalName + ".");
+    }
+    var children = edt ? object : object.child("ChildObjects");
+    if (children == null) {
+      return;
+    }
+    String kind = edt ? (journal ? "columns" : "dimensions") : (journal ? "Column" : "Dimension");
+    String entry = edt ? (journal ? "references" : "documentMap") : "Item";
+    for (var child : children.children(kind)) {
+      var properties = edt ? child : child.child("Properties");
+      if (properties == null) {
+        continue;
+      }
+      var list = edt ? properties : properties.child(journal ? "References" : "DocumentMap");
+      if (list == null) {
+        continue;
+      }
+      for (var item : list.children(entry)) {
+        String ref = item.value().strip();
+        int end = ref.indexOf('.', ref.indexOf('.') + 1);
+        String document = end < 0 ? ref : ref.substring(0, end);
+        if (removed.contains(document)) {
+          String name = properties.value(edt ? "name" : "Name");
+          throw new IllegalArgumentException("Нельзя исключить " + document + ". На него ссылается "
+            + (journal ? "графа журнала " : "измерение последовательности ") + owner.internalName + "." + name + ".");
+        }
+      }
+    }
+  }
+
+  private static List<String> references(Section section, MdObjectPropertiesDto dto) {
+    return switch (section) {
+      case documentJournals -> dto.documentJournal.registeredDocuments;
+      case sequences -> dto.documents;
+      case recorders -> dto.document.registerRecords;
+      case functionalOptions -> dto.contentRefs;
+      default -> List.of();
+    };
   }
 
   public record Model(String object, List<Row> rows) {
@@ -80,6 +178,7 @@ public final class ObjectComposition {
   public static Model read(Path object, SchemaVersion version, String sectionName) throws IOException, JAXBException {
     Section section = Section.valueOf(sectionName);
     ObjectRights.Target target = ObjectRights.target(object);
+    checkTarget(object, version, section, target);
     if (section == Section.exchangePlans && !EXCHANGE_TYPES.contains(target.kind())) {
       return new Model(target.object(), List.of());
     }
@@ -87,10 +186,9 @@ public final class ObjectComposition {
     for (Map.Entry<String, Path> entry : sources(target, section, version).entrySet()) {
       Path file = entry.getValue();
       MdObjectPropertiesDto dto = properties(file, target.edt(), version);
-      List<String> refs = section == Section.functionalOptions
-        ? dto.contentRefs.stream().filter(ref -> related(target.object(), ref)).toList() : List.of();
+      List<String> refs = references(section, dto).stream().filter(ref -> related(target.object(), ref)).toList();
       MdContentMemberDto member = switch (section) {
-        case functionalOptions -> null;
+        case functionalOptions, documentJournals, sequences, recorders -> null;
         case commonAttributes -> member(dto.contentMembers, target.object());
         case exchangePlans -> member(exchangeMembers(file, target.edt()), target.object());
       };
@@ -108,6 +206,7 @@ public final class ObjectComposition {
     throws IOException, JAXBException {
     Section section = Section.valueOf(sectionName);
     ObjectRights.Target target = ObjectRights.target(object);
+    checkTarget(object, version, section, target);
     if (edits == null || (section == Section.exchangePlans && !EXCHANGE_TYPES.contains(target.kind()))) {
       throw new IllegalArgumentException("Для объекта нет изменений в составе.");
     }
@@ -121,6 +220,7 @@ public final class ObjectComposition {
       bySource.computeIfAbsent(edit.name(), key -> new ArrayList<>()).add(edit);
     }
     Map<String, Path> sources = sources(target, section, version);
+    Map<Path, MdObjectPropertiesDto> pending = new LinkedHashMap<>();
     for (var entry : bySource.entrySet()) {
       Path file = sources.get(entry.getKey());
       if (file == null) {
@@ -131,19 +231,23 @@ public final class ObjectComposition {
         throw new IllegalArgumentException("Состав закрыт для редактирования: " + entry.getKey());
       }
       switch (section) {
-        case functionalOptions -> {
+        case functionalOptions, documentJournals, sequences, recorders -> {
+          List<String> refs = references(section, dto);
+          List<String> original = section == Section.documentJournals || section == Section.sequences
+            ? List.copyOf(refs) : List.of();
           for (Edit edit : entry.getValue()) {
             if ("true".equals(edit.value())) {
-              if (!dto.contentRefs.contains(edit.ref())) {
-                dto.contentRefs.add(edit.ref());
+              if (!refs.contains(edit.ref())) {
+                refs.add(edit.ref());
               }
             } else if ("false".equals(edit.value())) {
-              dto.contentRefs.removeIf(ref -> ref.equals(edit.ref()));
+              refs.removeIf(ref -> ref.equals(edit.ref()));
             } else {
-              throw new IllegalArgumentException("Для функциональной опции укажите true или false.");
+              throw new IllegalArgumentException("Для участия в составе укажите true или false.");
             }
           }
-          writeProperties(file, target.edt(), version, dto);
+          checkDocumentLinks(file, dto, original, refs);
+          pending.put(file, dto);
         }
         case commonAttributes -> {
           for (Edit edit : entry.getValue()) {
@@ -162,7 +266,7 @@ public final class ObjectComposition {
               dto.contentMembers.add(new MdContentMemberDto(edit.ref(), edit.value(), ""));
             }
           }
-          writeProperties(file, target.edt(), version, dto);
+          pending.put(file, dto);
         }
         case exchangePlans -> {
           List<MdContentMemberDto> members = exchangeMembers(file, target.edt());
@@ -188,6 +292,63 @@ public final class ObjectComposition {
             }
           }
         }
+      }
+    }
+    // Сначала проверяем доступность всех владельцев и допустимость правок.
+    for (var change : pending.entrySet()) {
+      writeProperties(change.getKey(), target.edt(), version, change.getValue());
+    }
+  }
+
+  /** Типы реквизитов для подбора в состав, включая реквизиты табличных частей. */
+  public static Map<String, List<String>> criterionFields(Path object, SchemaVersion version)
+      throws IOException, JAXBException {
+    var target = ObjectRights.target(object);
+    if (!"FilterCriterion".equals(target.kind())) {
+      throw new IllegalArgumentException("Для подбора реквизитов нужен критерий отбора.");
+    }
+    Path root = target.sourceRoot();
+    var objects = target.edt()
+      ? EdtConfigurationLists.all(root.resolve(EdtLayout.CONFIGURATION_MDO), EdtModel.bundled())
+      : ConfigurationChildObjectLister.listAll(root.resolve(CfLayout.CONFIGURATION_XML), version);
+    Map<String, List<String>> fields = new LinkedHashMap<>();
+    for (var group : objects.entrySet()) {
+      String kind = group.getKey();
+      if (!Set.of("Catalog", "Document", "ChartOfAccounts", "ChartOfCalculationTypes", "ChartOfCharacteristicTypes",
+          "ExchangePlan", "BusinessProcess", "Task", "InformationRegister", "AccumulationRegister",
+          "AccountingRegister", "CalculationRegister").contains(kind)) {
+        continue;
+      }
+      for (String name : group.getValue()) {
+        Cancellation.checkpoint();
+        var file = target.edt() ? EdtLayout.objectMdo(root, kind, name) : CfObjectPathResolver.objectXml(root, kind, name);
+        if (file.isEmpty()) {
+          continue;
+        }
+        var dto = properties(file.get(), target.edt(), version);
+        String owner = kind + "." + name;
+        collectFields(fields, owner + ".Attribute.", dto.attributes);
+        collectFields(fields, owner + ".Dimension.", dto.dimensions);
+        collectFields(fields, owner + ".Resource.", dto.resources);
+        if (dto.tabularSections != null) {
+          for (var section : dto.tabularSections) {
+            collectFields(fields, owner + ".TabularSection." + section.name + ".Attribute.", section.attributes);
+          }
+        }
+      }
+    }
+    return fields;
+  }
+
+  private static void collectFields(Map<String, List<String>> fields, String prefix, List<MdNamedPropertyDto> rows) {
+    if (rows == null) {
+      return;
+    }
+    for (var row : rows) {
+      if (row.type != null) {
+        List<String> types = new ArrayList<>(row.type.types);
+        types.addAll(row.type.typeSets);
+        fields.put(prefix + row.name, types);
       }
     }
   }

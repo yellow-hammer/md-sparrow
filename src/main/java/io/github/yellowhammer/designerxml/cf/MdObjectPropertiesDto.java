@@ -96,7 +96,12 @@ public final class MdObjectPropertiesDto {
   public List<MdNamedPropertyDto> cubes;
   /** Функции внешнего источника данных. */
   public List<MdNamedPropertyDto> functions;
-  /** Подсистемы, вложенные в данную (только для kind=subsystem). */
+  /** Ссылка на картинку подсистемы. Пустая строка снимает картинку. */
+  public String picture;
+  /** Пояснение подсистемы по языкам. Пустая строка снимает только этот перевод. */
+  public java.util.Map<String, String> explanations;
+  /** Языки конфигурации для редактора пояснения, основной первым. */
+  public List<String> languageCodes;
   /**
    * Скалярные свойства вида без своего моста: имя элемента выгрузки → значение.
    * Перечислимые значения несут имена Java-констант модели, числа - строками.
@@ -121,6 +126,8 @@ public final class MdObjectPropertiesDto {
    * у параметра функциональной опции, где это использование.
    */
   public List<String> contentRefs;
+  /** Описание определяемого типа или типа значения критерия отбора. */
+  public MdTypeDescriptionDto valueType;
   /** Поля {@code CatalogProperties} для {@code kind=catalog}; иначе {@code null}. */
   public MdCatalogPropertiesDto catalog;
   /** Поля {@code DocumentProperties} для {@code kind=document}; иначе {@code null}. */

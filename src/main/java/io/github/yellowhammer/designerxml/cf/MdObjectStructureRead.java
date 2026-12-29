@@ -23,6 +23,7 @@ package io.github.yellowhammer.designerxml.cf;
 
 import io.github.yellowhammer.designerxml.DesignerXml;
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.reflect.JaxbReflect;
 
 import jakarta.xml.bind.JAXBElement;
 import jakarta.xml.bind.JAXBException;
@@ -148,7 +149,7 @@ public final class MdObjectStructureRead {
     dto.internalName = safeString(invokeNoArgOrNull(props, "getName"));
 
     dto.standardAttributeSynonyms.putAll(StandardAttributeLabels.ofObject(dto.kind));
-    readStandardAttributes(props, dto.standardAttributes, dto.standardAttributeSynonyms);
+    readStandardAttributes(props, dto.standardAttributes, dto.standardAttributeSynonyms, dto, "");
     readStandardTabularSections(props, dto);
 
     Object childObjects = invokeNoArgOrNull(handle.objectNode, "getChildObjects");
@@ -160,12 +161,12 @@ public final class MdObjectStructureRead {
       var fields = listOrEmpty(invokeNoArgOrNull(childObjects, "getField"));
       String dataSource = source == null ? tableDataSource(handle.objectNode, dto.internalName)
           : "ExternalDataSource." + source.internalName;
-      dto.setTableFields(dataSource, fields.stream().map(MdObjectStructureRead::readNamedNode).toList());
+      dto.setTableFields(dataSource, fields.stream().map(field -> readNamedNode(field, dto, "")).toList());
     }
 
     List<Object> attributes = listOrEmpty(invokeNoArgOrNull(childObjects, "getAttribute"));
     for (Object attr : attributes) {
-      dto.attributes.add(readNamedNode(attr));
+      dto.attributes.add(readNamedNode(attr, dto, ""));
     }
 
     List<Object> tabularSections = listOrEmpty(invokeNoArgOrNull(childObjects, "getTabularSection"));
@@ -176,12 +177,14 @@ public final class MdObjectStructureRead {
       tsDto.synonym = readLocalStringRu(invokeNoArgOrNull(tsProps, "getSynonym"));
       tsDto.comment = safeString(invokeNoArgOrNull(tsProps, "getComment"));
       tsDto.standardAttributeSynonyms.putAll(StandardAttributeLabels.ofTabularSection());
-      readStandardAttributes(tsProps, tsDto.standardAttributes, tsDto.standardAttributeSynonyms);
+      collectRequired(dto, tsProps, tsDto.name);
+      String prefix = tsDto.name + ".";
+      readStandardAttributes(tsProps, tsDto.standardAttributes, tsDto.standardAttributeSynonyms, dto, prefix);
       Object tsChildObjects = invokeNoArgOrNull(ts, "getChildObjects");
       if (tsChildObjects != null) {
         List<Object> tsAttributes = listOrEmpty(invokeNoArgOrNull(tsChildObjects, "getAttribute"));
         for (Object tsAttr : tsAttributes) {
-          tsDto.attributes.add(readNamedNode(tsAttr));
+          tsDto.attributes.add(readNamedNode(tsAttr, dto, prefix));
         }
       }
       dto.tabularSections.add(tsDto);
@@ -204,16 +207,16 @@ public final class MdObjectStructureRead {
       dto.templates.add(new MdObjectStructureDto.MdTemplateDto(name, "", "", false));
     }
     dto.values.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getEnumValue"))));
-    dto.columns.addAll(readNamedItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getColumn")), dto.childSynonyms));
+    dto.columns.addAll(readNamedItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getColumn")), dto));
     dto.accountingFlags.addAll(readNamedItems(
-      listOrEmpty(invokeNoArgOrNull(childObjects, "getAccountingFlag")), dto.childSynonyms));
+      listOrEmpty(invokeNoArgOrNull(childObjects, "getAccountingFlag")), dto));
     dto.extDimensionAccountingFlags.addAll(readNamedItems(
-      listOrEmpty(invokeNoArgOrNull(childObjects, "getExtDimensionAccountingFlag")), dto.childSynonyms));
-    dto.dimensions.addAll(readNamedItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getDimension")), dto.childSynonyms));
-    dto.resources.addAll(readNamedItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getResource")), dto.childSynonyms));
+      listOrEmpty(invokeNoArgOrNull(childObjects, "getExtDimensionAccountingFlag")), dto));
+    dto.dimensions.addAll(readNamedItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getDimension")), dto));
+    dto.resources.addAll(readNamedItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getResource")), dto));
     dto.recalculations.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getRecalculation"))));
     dto.addressingAttributes.addAll(readNamedItems(
-      listOrEmpty(invokeNoArgOrNull(childObjects, "getAddressingAttribute")), dto.childSynonyms));
+      listOrEmpty(invokeNoArgOrNull(childObjects, "getAddressingAttribute")), dto));
     dto.operations.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getOperation"))));
     dto.urlTemplates.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getURLTemplate"))));
     dto.channels.addAll(readStringItems(
@@ -248,8 +251,11 @@ public final class MdObjectStructureRead {
    * @param props    узел {@code Properties} объекта или табличной части
    * @param names    сюда складываются имена
    * @param synonyms сюда складываются синонимы: имя -> синоним
+   * @param owner    структура объекта с путями обязательных полей
+   * @param prefix   имя табличной части с точкой или пустая строка
    */
-  private static void readStandardAttributes(Object props, List<String> names, Map<String, String> synonyms) {
+  private static void readStandardAttributes(Object props, List<String> names, Map<String, String> synonyms,
+                                             MdObjectStructureDto owner, String prefix) {
     Object standardAttributes = invokeNoArgOrNull(props, "getStandardAttributes");
     if (standardAttributes == null) {
       return;
@@ -260,6 +266,7 @@ public final class MdObjectStructureRead {
         continue;
       }
       names.add(name);
+      collectRequired(owner, item, prefix + name);
       String synonym = LocalStringSync.first(invokeNoArgOrNull(item, "getSynonym"));
       if (synonym != null && !synonym.isEmpty()) {
         synonyms.put(name, synonym);
@@ -294,17 +301,25 @@ public final class MdObjectStructureRead {
         : synonym;
       section.comment = safeString(invokeNoArgOrNull(item, "getComment"));
       section.standardAttributeSynonyms.putAll(StandardAttributeLabels.ofStandardTabularSection(dto.kind, name));
-      readStandardAttributes(item, section.standardAttributes, section.standardAttributeSynonyms);
+      collectRequired(dto, item, name);
+      readStandardAttributes(item, section.standardAttributes, section.standardAttributeSynonyms, dto, name + ".");
       dto.standardTabularSections.add(section);
     }
   }
 
-  private static MdObjectStructureDto.MdNodeDto readNamedNode(Object node) {
+  private static void collectRequired(MdObjectStructureDto owner, Object properties, String path) {
+    if (properties != null && "SHOW_ERROR".equals(JaxbReflect.enumNameOptional(properties, "getFillChecking"))) {
+      owner.requiredFields.add(path);
+    }
+  }
+
+  private static MdObjectStructureDto.MdNodeDto readNamedNode(Object node, MdObjectStructureDto owner, String prefix) {
     Object props = invokeNoArg(node, "getProperties");
     MdObjectStructureDto.MdNodeDto dto = new MdObjectStructureDto.MdNodeDto(
       safeString(invokeNoArgOrNull(props, "getName")),
       readLocalStringRu(invokeNoArgOrNull(props, "getSynonym")),
       safeString(invokeNoArgOrNull(props, "getComment")));
+    collectRequired(owner, props, prefix + dto.name);
     dto.type = MdTypeDescriptionBridge.read(invokeNoArgOrNull(props, "getType"));
     return dto;
   }
@@ -337,10 +352,10 @@ public final class MdObjectStructureRead {
    * Имена дочерних узлов с синонимами: сам список остаётся именами, синонимы уходят отдельной картой.
    *
    * @param raw      узлы состава
-   * @param synonyms сюда складываются синонимы: имя -> синоним
+   * @param owner    сюда складываются синонимы и обязательные поля
    * @return имена узлов
    */
-  private static List<String> readNamedItems(List<Object> raw, Map<String, String> synonyms) {
+  private static List<String> readNamedItems(List<Object> raw, MdObjectStructureDto owner) {
     List<String> out = new ArrayList<>();
     for (Object item : raw) {
       String name = extractItemName(item);
@@ -349,9 +364,10 @@ public final class MdObjectStructureRead {
       }
       out.add(name);
       Object properties = invokeNoArgOrNull(item, "getProperties");
+      collectRequired(owner, properties, name);
       String synonym = properties == null ? "" : LocalStringSync.first(invokeNoArgOrNull(properties, "getSynonym"));
       if (synonym != null && !synonym.isEmpty()) {
-        synonyms.put(name, synonym);
+        owner.childSynonyms.put(name, synonym);
       }
     }
     return out;

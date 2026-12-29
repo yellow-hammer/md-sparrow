@@ -37,6 +37,16 @@ import org.eclipse.emf.ecore.EStructuralFeature;
  */
 final class EdtContractNames {
 
+  /** Вид объекта в общем контракте свойств и состава обоих форматов. */
+  static String objectKind(String name) {
+    return switch (name) {
+      case "HTTPService" -> "httpService";
+      case "WSReference" -> "wsReference";
+      case "XDTOPackage" -> "xdtoPackage";
+      default -> name.isEmpty() ? name : Character.toLowerCase(name.charAt(0)) + name.substring(1);
+    };
+  }
+
   /** Свойство схемы по полю контракта. */
   private static final Map<String, String> FEATURE_BY_FIELD = Map.of("channels", "integrationServiceChannels");
 

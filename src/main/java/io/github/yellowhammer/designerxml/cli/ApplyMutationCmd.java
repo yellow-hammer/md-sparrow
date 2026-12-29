@@ -640,7 +640,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
   }
 
   private static final java.util.Set<String> CHILD_PATCH_FIELDS = java.util.Set.of(
-    "synonym", "comment", "type", "toolTip", "fillChecking", "indexing", "fullTextSearch", "dataHistory", "use",
+    "synonym", "comment", "type", "toolTip", "multiLine", "format", "editFormat", "extendedEdit", "fillChecking", "indexing", "fullTextSearch", "dataHistory", "use",
     "quickChoice", "createOnInput", "choiceHistoryOnInput", "choiceForm");
 
   /** Поля и синонимы накладываются на состояние файла в сеансе, после правок структуры. */
@@ -1280,6 +1280,11 @@ final class ApplyMutationCmd implements Callable<Integer> {
         return "OK";
       case "cf-md-template-delete":
         MdObjectChildMutations.deleteTemplate(p.reqPath(p.objectXml, "objectXml"), p.version(), p.req(p.name, "name"));
+        return "OK";
+      case "cf-md-accounting-flag-reorder":
+      case "cf-md-ext-dimension-accounting-flag-reorder":
+        MdObjectChildMutations.reorderAccountingFlags(
+          p.reqPath(p.objectXml, "objectXml"), p.version(), parseNameList(p), p.op.equals("cf-md-ext-dimension-accounting-flag-reorder"));
         return "OK";
       case "cf-md-accounting-flag-add":
         MdObjectChildMutations.addAccountingFlag(

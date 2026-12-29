@@ -115,6 +115,7 @@ public final class MdObjectGraphExtractor {
       return new Inspection(synonym, List.of(), true);
     }
     List<OutEdge> edges = new ArrayList<>();
+    addRefList(properties, "BasedOn", "xr:Item", "basedOn", RelationKind.DOCUMENT_BASED_ON, edges);
     switch (objectType) {
       case "Catalog" -> extractCatalog(properties, childObjects, edges);
       case "Document" -> extractDocument(properties, childObjects, edges);
@@ -152,13 +153,11 @@ public final class MdObjectGraphExtractor {
 
   private static void extractCatalog(Element properties, Element childObjects, List<OutEdge> edges) {
     addRefList(properties, "Owners", "xr:Item", "owners", RelationKind.CATALOG_OWNERS, edges);
-    addRefList(properties, "BasedOn", "xr:Item", "basedOn", RelationKind.DOCUMENT_BASED_ON, edges);
     addAttributesAndTabularSections(childObjects, edges);
   }
 
   private static void extractDocument(Element properties, Element childObjects, List<OutEdge> edges) {
     addRefList(properties, "RegisterRecords", "xr:Item", "registerRecords", RelationKind.DOCUMENT_POSTING_REGISTERS, edges);
-    addRefList(properties, "BasedOn", "xr:Item", "basedOn", RelationKind.DOCUMENT_BASED_ON, edges);
     addAttributesAndTabularSections(childObjects, edges);
   }
 

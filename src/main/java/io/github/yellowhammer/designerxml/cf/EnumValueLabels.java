@@ -50,10 +50,10 @@ public final class EnumValueLabels {
   private static final Map<String, Map<String, String>> BY_PROPERTY = Map.of(
     "chartOfCalculationTypes.dependenceOnCalculationTypes", Map.of("DONT_USE", "Не зависит"),
     "configuration.usePurposes", Map.of(
-      "PLATFORM_APPLICATION", "Персональный компьютер",
-      "MOBILE_PLATFORM_APPLICATION", "Мобильное устройство",
-      "PERSONAL_COMPUTER", "Персональный компьютер",
-      "MOBILE_DEVICE", "Мобильное устройство")
+      "PLATFORM_APPLICATION", "Приложение для платформы",
+      "MOBILE_PLATFORM_APPLICATION", "Приложение для мобильной платформы",
+      "PERSONAL_COMPUTER", "Приложение для платформы",
+      "MOBILE_DEVICE", "Приложение для мобильной платформы")
   );
 
   /**
