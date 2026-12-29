@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -121,8 +122,11 @@ public final class SubsystemCommandInterfaceFile {
   }
 
   public static Dto read(Path subsystemXml) throws IOException {
+    return readFile(interfacePath(subsystemXml));
+  }
+
+  static Dto readFile(Path file) throws IOException {
     Dto out = new Dto();
-    Path file = interfacePath(subsystemXml);
     if (!Files.isRegularFile(file)) {
       return out;
     }
@@ -380,15 +384,11 @@ public final class SubsystemCommandInterfaceFile {
    */
   public static List<String> contentCommands(Path subsystem, List<String> contentRefs) {
     boolean edt = EdtLayout.isObjectFile(subsystem);
-    Path root = subsystem.toAbsolutePath().normalize().getParent();
-    String configuration = edt ? EdtLayout.CONFIGURATION_MDO : CfLayout.CONFIGURATION_XML;
-    while (root != null && !Files.isRegularFile(root.resolve(configuration))) {
-      root = root.getParent();
-    }
+    Path root = configurationRoot(subsystem, edt);
     List<String> out = new ArrayList<>();
     for (String ref : contentRefs) {
       int dot = ref.indexOf('.');
-      if (dot <= 0) {
+      if (dot <= 0 || dot == ref.length() - 1) {
         continue;
       }
       String kind = ref.substring(0, dot);
@@ -402,6 +402,143 @@ public final class SubsystemCommandInterfaceFile {
       }
     }
     return out;
+  }
+
+  static final Set<String> CREATABLE = Set.of(
+    "Catalog", "Document", "ExchangePlan", "BusinessProcess", "Task",
+    "ChartOfAccounts", "ChartOfCharacteristicTypes", "ChartOfCalculationTypes");
+
+  private static Path configurationRoot(Path subsystem, boolean edt) {
+    Path root = subsystem.toAbsolutePath().normalize().getParent();
+    String configuration = edt ? EdtLayout.CONFIGURATION_MDO : CfLayout.CONFIGURATION_XML;
+    while (root != null && !Files.isRegularFile(root.resolve(configuration))) {
+      root = root.getParent();
+    }
+    return root;
+  }
+
+  /** Группа и видимость команды до наложения настроек подсистемы. */
+  public record DefaultCommand(String command, String group, boolean common, String presentation) {
+  }
+
+  /**
+   * Добавляет к командам открытия команды создания в панели действий.
+   * Файл настроек содержит только отличия от автоматического состава.
+   *
+   * @param subsystem файл подсистемы
+   * @param commands команды состава с учётом использования стандартных команд
+   * @return команды с настройками по умолчанию
+   */
+  public static List<DefaultCommand> commandDefaults(Path subsystem, List<String> commands) throws IOException {
+    boolean edt = EdtLayout.isObjectFile(subsystem);
+    Path root = configurationRoot(subsystem, edt);
+    List<DefaultCommand> defaults = new ArrayList<>();
+    for (String command : commands) {
+      String[] parts = command.split("\\.");
+      String kind = parts[0];
+      String name = parts[1];
+      if (name.contains("/") || name.contains("\\") || name.isBlank()) {
+        continue;
+      }
+      Path file = root == null ? null : (edt ? EdtLayout.objectMdo(root, kind, name)
+        : CfObjectPathResolver.objectXml(root, kind, name)).orElse(null);
+      CommandTitles titles = commandTitles(file, edt, name);
+      String group = switch (kind) {
+        case "Report" -> "ActionsPanelReports";
+        case "DataProcessor", "CommonForm" -> "ActionsPanelTools";
+        case "CommonCommand" -> file == null ? "" : XmlElementTextReader.read(file, edt ? "group" : "Group");
+        default -> "NavigationPanelOrdinary";
+      };
+      defaults.add(new DefaultCommand(command, group == null || group.isBlank() ? "NavigationPanelOrdinary" : group,
+        !"Enum".equals(kind), titles.list()));
+      if (!CREATABLE.contains(kind)) {
+        continue;
+      }
+      String prefix = kind + "." + name + ".StandardCommand.";
+      defaults.add(new DefaultCommand(prefix + "Create", "ActionsPanelCreate", false, titles.object()));
+      if (file != null && ("Catalog".equals(kind) || "ChartOfCharacteristicTypes".equals(kind))
+        && "true".equals(XmlElementTextReader.read(file, edt ? "hierarchical" : "Hierarchical"))
+        && !"HierarchyOfItems".equals(XmlElementTextReader.read(file, edt ? "hierarchyType" : "HierarchyType"))) {
+        defaults.add(new DefaultCommand(prefix + "CreateFolder", "ActionsPanelCreate", false, titles.list()));
+      }
+    }
+    return defaults;
+  }
+
+  /** Отбор по правам хотя бы одной роли, независимо от настроек видимости команд. */
+  public static List<String> allowedCommands(Path subsystem, List<DefaultCommand> commands, List<String> roles)
+      throws IOException {
+    if (roles.isEmpty()) {
+      return commands.stream().map(DefaultCommand::command).toList();
+    }
+    boolean edt = EdtLayout.isObjectFile(subsystem);
+    Path root = configurationRoot(subsystem, edt);
+    if (root == null) {
+      throw new IOException("Не найдена конфигурация подсистемы.");
+    }
+    Set<String> allowed = new java.util.LinkedHashSet<>();
+    for (String role : roles) {
+      if (role == null || !role.matches("Role[.][\\p{L}_][\\p{L}\\p{Nd}_]*")) {
+        throw new IOException("Неверное имя роли.");
+      }
+      String name = role.substring(5);
+      Path file = (edt ? EdtLayout.objectMdo(root, "Role", name)
+        : CfObjectPathResolver.objectXml(root, "Role", name)).orElse(null);
+      if (file == null || !Files.isRegularFile(file)) {
+        throw new IOException("Не найдена роль " + name);
+      }
+      var rights = RoleRightsFile.read(file);
+      Map<String, Map<String, Boolean>> objects = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      for (var object : rights.objects) {
+        Map<String, Boolean> values = objects.computeIfAbsent(object.name, key ->
+          new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER));
+        object.rights.forEach(right -> values.put(right.name, right.value));
+      }
+      for (DefaultCommand entry : commands) {
+        String command = entry.command();
+        String[] parts = command.split("[.]");
+        var kind = RoleRightsCatalog.kind(parts[0]);
+        String right = command.endsWith(".Create") || command.endsWith(".CreateFolder") ? "InteractiveInsert" : "View";
+        if (kind == null || !kind.rights().contains(right)) {
+          continue;
+        }
+        var values = objects.getOrDefault(parts[0] + "." + parts[1], Map.of());
+        boolean granted = values.getOrDefault(right, rights.setForNewObjects
+          && kind.requires().getOrDefault(right, List.of()).stream().noneMatch(r -> Boolean.FALSE.equals(values.get(r))));
+        if (granted) {
+          allowed.add(command);
+        }
+      }
+    }
+    return List.copyOf(allowed);
+  }
+
+  private record CommandTitles(String list, String object) {
+  }
+
+  /** Названия команд создания элемента и группы могут различаться. */
+  private static CommandTitles commandTitles(Path file, boolean edt, String name) throws IOException {
+    if (file == null || !Files.isRegularFile(file)) {
+      return new CommandTitles(name, name);
+    }
+    Map<String, String> list = new LinkedHashMap<>();
+    Map<String, String> object = new LinkedHashMap<>();
+    Map<String, String> synonym = new LinkedHashMap<>();
+    if (edt) {
+      var node = EdtObjectReader.read(file);
+      var labels = Map.of("synonym", synonym, "objectPresentation", object, "listPresentation", list);
+      labels.forEach((key, target) -> node.list(key).forEach(item ->
+        target.put(item.property("key"), item.property("value"))));
+    } else {
+      synonym.putAll(ObjectHead.read(file, Map.of("ObjectPresentation", object, "ListPresentation", list)).synonym());
+    }
+    String fallback = presentation(synonym, name);
+    return new CommandTitles(presentation(list, fallback), presentation(object, fallback));
+  }
+
+  private static String presentation(Map<String, String> labels, String fallback) {
+    String value = LocalStrings.pick(labels);
+    return value == null || value.isBlank() ? fallback : value;
   }
 
   private static boolean standardCommandsEnabled(Path root, boolean edt, String kind, String name) {

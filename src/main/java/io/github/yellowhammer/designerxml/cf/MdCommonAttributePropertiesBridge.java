@@ -54,6 +54,9 @@ public final class MdCommonAttributePropertiesBridge {
     d.toolTip = LocalStringSync.first(JaxbReflect.getOptional(p, "getToolTip"));
     d.passwordMode = JaxbReflect.getBooleanOptional(p, "isPasswordMode");
     d.multiLine = JaxbReflect.getBooleanOptional(p, "isMultiLine");
+    d.extendedEdit = JaxbReflect.getBooleanOptional(p, "isExtendedEdit");
+    d.format = LocalStringSync.first(JaxbReflect.getOptional(p, "getFormat"));
+    d.editFormat = LocalStringSync.first(JaxbReflect.getOptional(p, "getEditFormat"));
     d.mask = JaxbReflect.getStringOptional(p, "getMask");
     d.quickChoice = enumName(p, "getQuickChoice");
     d.createOnInput = enumName(p, "getCreateOnInput");
@@ -89,6 +92,9 @@ public final class MdCommonAttributePropertiesBridge {
     MdPropertiesBridgeSupport.ensureAndSetRu(p, "getToolTip", "setToolTip", d.toolTip);
     JaxbReflect.setOptional(p, "setPasswordMode", d.passwordMode);
     JaxbReflect.setOptional(p, "setMultiLine", d.multiLine);
+    JaxbReflect.setOptional(p, "setExtendedEdit", d.extendedEdit);
+    MdPropertiesBridgeSupport.ensureAndSetRu(p, "getFormat", "setFormat", d.format);
+    MdPropertiesBridgeSupport.ensureAndSetRu(p, "getEditFormat", "setEditFormat", d.editFormat);
     JaxbReflect.setOptional(p, "setMask", d.mask);
     JaxbReflect.setEnumOrKeep(p, "setQuickChoice", d.quickChoice);
     JaxbReflect.setEnumOrKeep(p, "setCreateOnInput", d.createOnInput);

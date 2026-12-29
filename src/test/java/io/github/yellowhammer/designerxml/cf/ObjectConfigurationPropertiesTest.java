@@ -46,6 +46,14 @@ class ObjectConfigurationPropertiesTest {
   @TempDir Path temp;
 
   @Test
+  void параметрВыбораПоказываетСодержимоеФиксированногоМассива() throws Exception {
+    var dto = MdObjectPropertiesEdit.readDto(DESIGNER.resolve("Catalogs/НаборыГруппДоступа.xml"), VERSION);
+    var values = dto.attributes.stream().filter(attribute -> attribute.choiceParameters != null)
+      .flatMap(attribute -> attribute.choiceParameters.stream()).map(parameter -> parameter.valueText).toList();
+    assertTrue(values.contains("Catalog.ГруппыПользователей.EmptyRef, Catalog.ГруппыВнешнихПользователей.EmptyRef"));
+  }
+
+  @Test
   void additionalIndexesRespectFormatAndPreserveFieldOrder() throws Exception {
     for (Path fixture : List.of(DESIGNER, EDT)) {
       boolean edt = fixture.equals(EDT);
@@ -236,6 +244,159 @@ class ObjectConfigurationPropertiesTest {
       assertEquals(mode, edited.mode());
       assertEquals(original.conditionalSeparation(), edited.conditionalSeparation());
     }
+  }
+
+  @Test
+  void составДокументаИРегистраторыМеняютСвязьУВладельца() throws Exception {
+    for (Path fixture : List.of(DESIGNER, EDT)) {
+      boolean edt = fixture.equals(EDT);
+      copy(fixture, edt ? "Configuration/Configuration.mdo" : "Configuration.xml");
+      Path document = descriptor(fixture, "Documents", "_ДемоРеализацияТоваров");
+      descriptor(fixture, "DocumentJournals", "_ДемоЖурналВсехДокументов");
+      descriptor(fixture, "Sequences", "_ДемоДвижениеТоваров");
+      descriptor(fixture, "Documents", "Анкета");
+      Path register = descriptor(fixture, "InformationRegisters", "ОтветыНаВопросыАнкет");
+      Path independent = descriptor(fixture, "InformationRegisters", "_ДемоЗаведующиеМестамиХранения");
+      SchemaVersion version = edt ? null : VERSION;
+      assertThrows(IllegalArgumentException.class, () -> ObjectComposition.read(independent, version, "recorders"));
+      for (String section : List.of("documentJournals", "recorders")) {
+        Path target = section.equals("recorders") ? register : document;
+        var before = ObjectComposition.read(target, version, section);
+        var selected = before.rows().stream().filter(row -> row.refs().contains(before.object())).findFirst().orElseThrow();
+        for (boolean flag : List.of(false, true)) {
+          var edit = new ObjectComposition.Edit(selected.name(), before.object(), Boolean.toString(flag));
+          ObjectComposition.apply(target, version, section, List.of(edit));
+          var actual = ObjectComposition.read(target, version, section).rows().stream()
+            .filter(row -> row.name().equals(selected.name())).findFirst().orElseThrow();
+          assertEquals(flag, actual.refs().contains(before.object()), section);
+        }
+      }
+    }
+  }
+
+  @Test
+  void исключениеДокументаПроверяетВсеГрафыИИзмеренияДоЗаписи() throws Exception {
+    for (Path fixture : List.of(DESIGNER, EDT)) {
+      boolean edt = fixture.equals(EDT);
+      SchemaVersion version = edt ? null : VERSION;
+      copy(fixture, edt ? "Configuration/Configuration.mdo" : "Configuration.xml");
+      Path journal = descriptor(fixture, "DocumentJournals", "_ДемоСкладскиеДокументы");
+      Path all = descriptor(fixture, "DocumentJournals", "_ДемоЖурналВсехДокументов");
+      Path sequence = descriptor(fixture, "Sequences", "_ДемоДвижениеТоваров");
+      for (String section : List.of("documentJournals", "sequences")) {
+        boolean journals = section.equals("documentJournals");
+        Path owner = journals ? journal : sequence;
+        Path doc = descriptor(fixture, "Documents", journals ? "_ДемоСписаниеТоваров" : "_ДемоРеализацияТоваров");
+        var before = ObjectComposition.read(doc, version, section);
+        var edits = before.rows().stream().filter(row -> row.refs().contains(before.object()))
+          .map(row -> new ObjectComposition.Edit(row.name(), before.object(), "false")).toList();
+        assertEquals(journals ? 2 : 1, edits.size());
+        String original = Files.readString(owner);
+        String other = Files.readString(all);
+        var error = assertThrows(IllegalArgumentException.class, () -> ObjectComposition.apply(doc, version, section, edits));
+        assertTrue(error.getMessage().contains(journals ? "Организация" : "Номенклатура"), error::getMessage);
+        assertEquals(original, Files.readString(owner));
+        assertEquals(other, Files.readString(all));
+        assertEquals(before, ObjectComposition.read(doc, version, section));
+        var model = io.github.yellowhammer.edt.EdtModel.bundled();
+        var dto = edt ? io.github.yellowhammer.edt.EdtObjectProperties.readDto(owner, model)
+          : MdObjectPropertiesEdit.readDto(owner, version);
+        assertTrue((journals ? dto.documentJournal.registeredDocuments : dto.documents).remove(before.object()));
+        assertThrows(IllegalArgumentException.class, () -> {
+          if (edt) {
+            io.github.yellowhammer.edt.EdtObjectWriter.writeDto(owner, dto, model);
+          } else {
+            MdObjectPropertiesEdit.writeDto(owner, version, dto);
+          }
+        });
+        assertEquals(original, Files.readString(owner));
+      }
+    }
+  }
+
+  @Test
+  void изменениеТипаИзмеренияПоследовательностиСохраняетСвязи() throws Exception {
+    Path sequence = descriptor(DESIGNER, "Sequences", "_ДемоДвижениеТоваров");
+    var dto = MdObjectPropertiesEdit.readDto(sequence, VERSION);
+    assertEquals(List.of("Номенклатура", "МестоХранения"), dto.dimensions.stream().map(row -> row.name).toList());
+    var types = dto.dimensions.getFirst().type.types;
+    assertEquals(List.of("cfg:CatalogRef._ДемоНоменклатура"), types);
+    types.add("xs:boolean");
+    MdObjectPropertiesEdit.writeDto(sequence, VERSION, dto, Map.of());
+    var updated = MdObjectPropertiesEdit.readDto(sequence, VERSION);
+    assertEquals(types, updated.dimensions.getFirst().type.types);
+    assertEquals(dto.documents, updated.documents);
+    assertEquals(dto.registerRecords, updated.registerRecords);
+    String xml = Files.readString(sequence);
+    assertTrue(xml.contains("Document._ДемоРеализацияТоваров.TabularSection.Товары.Attribute.Номенклатура"));
+    assertTrue(xml.contains("AccumulationRegister._ДемоОстаткиТоваровВМестахХранения.Dimension.Номенклатура"));
+  }
+
+  @Test
+  void изменениеОпределяемогоТипаВОбоихФорматах() throws Exception {
+    String name = null;
+    try (var files = Files.list(DESIGNER.resolve("DefinedTypes"))) {
+      for (Path path : files.filter(file -> file.toString().endsWith(".xml")).sorted().toList()) {
+        String candidate = path.getFileName().toString().replaceFirst("\\.xml$", "");
+        var type = MdObjectPropertiesEdit.readDto(path, VERSION).valueType;
+        if (type.types.size() > 1 && !type.types.contains("xs:boolean")
+          && Files.isRegularFile(EDT.resolve("DefinedTypes").resolve(candidate).resolve(candidate + ".mdo"))) {
+          name = candidate;
+          break;
+        }
+      }
+    }
+    assertTrue(name != null, "Нужен составной определяемый тип в обоих форматах");
+    for (Path fixture : List.of(DESIGNER, EDT)) {
+      boolean edt = fixture.equals(EDT);
+      Path file = descriptor(fixture, "DefinedTypes", name);
+      var model = io.github.yellowhammer.edt.EdtModel.bundled();
+      var dto = edt ? io.github.yellowhammer.edt.EdtObjectProperties.readDto(file, model)
+        : MdObjectPropertiesEdit.readDto(file, VERSION);
+      assertFalse(dto.valueType.types.contains("xs:boolean"));
+      dto.valueType.types.add("xs:boolean");
+      if (edt) {
+        io.github.yellowhammer.edt.EdtObjectWriter.writeDto(file, dto, model);
+      } else {
+        MdObjectPropertiesEdit.writeDto(file, VERSION, dto, Map.of());
+      }
+      var updated = edt ? io.github.yellowhammer.edt.EdtObjectProperties.readDto(file, model)
+        : MdObjectPropertiesEdit.readDto(file, VERSION);
+      assertEquals(dto.valueType.types, updated.valueType.types);
+      assertEquals(dto.valueType.typeSets, updated.valueType.typeSets);
+      assertEquals(dto.synonym, updated.synonym);
+    }
+  }
+
+  @Test
+  void типКритерияИПоляТабличнойЧасти() throws Exception {
+    for (Path fixture : List.of(DESIGNER, EDT)) {
+      boolean edt = fixture.equals(EDT);
+      copy(fixture, edt ? "Configuration/Configuration.mdo" : "Configuration.xml");
+      Path criterion = descriptor(fixture, "FilterCriteria", "СвязанныеДокументы");
+      descriptor(fixture, "Documents", "_ДемоЗаказПокупателя");
+      var model = io.github.yellowhammer.edt.EdtModel.bundled();
+      var dto = edt ? io.github.yellowhammer.edt.EdtObjectProperties.readDto(criterion, model)
+        : MdObjectPropertiesEdit.readDto(criterion, VERSION);
+      var fields = ObjectComposition.criterionFields(criterion, edt ? null : VERSION);
+      String column = dto.contentRefs.stream().filter(ref -> ref.contains(".TabularSection.") && fields.containsKey(ref))
+        .findFirst().orElseThrow();
+      assertTrue(fields.get(column).stream().anyMatch(dto.valueType.types::contains));
+      java.util.Collections.reverse(dto.valueType.types);
+      if (edt) {
+        io.github.yellowhammer.edt.EdtObjectWriter.writeDto(criterion, dto, model);
+      } else {
+        MdObjectPropertiesEdit.writeDto(criterion, VERSION, dto, Map.of());
+      }
+      var updated = edt ? io.github.yellowhammer.edt.EdtObjectProperties.readDto(criterion, model)
+        : MdObjectPropertiesEdit.readDto(criterion, VERSION);
+      assertEquals(dto.valueType.types, updated.valueType.types);
+      assertEquals(dto.contentRefs, updated.contentRefs);
+    }
+  }
+
+  private Path descriptor(Path fixture, String dir, String name) throws IOException {
+    return copy(fixture, dir + "/" + name + (fixture.equals(EDT) ? "/" + name + ".mdo" : ".xml"));
   }
 
   private Path catalog(Path root, String name) throws IOException {

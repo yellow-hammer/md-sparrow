@@ -177,7 +177,7 @@ public final class DcsSettingsRead {
     putLocalized(dto, "userSettingPresentation", el.child("userSettingPresentation"));
   }
 
-  /** Пользовательское поле, только для чтения. */
+  /** Пользовательское поле с условиями и значениями ветвей. */
   private static Map<String, Object> userField(El el) {
     Map<String, Object> out = new LinkedHashMap<>();
     out.put("kind", "UserFieldCase".equals(localType(el.type())) ? "case" : "expression");
@@ -189,6 +189,17 @@ public final class DcsSettingsRead {
     El cases = el.child("cases");
     if (cases != null) {
       out.put("casesCount", cases.all("item").size());
+      out.put("cases", cases.all("item").stream().map(branch -> {
+        Map<String, Object> row = new LinkedHashMap<>();
+        putFlag(row, "use", branch.childText("use"));
+        putSection(row, "filter", branch.child("filter"), DcsSettingsRead::filterItem);
+        if (branch.child("value") != null) {
+          row.put("value", value(branch.child("value")));
+        }
+        El title = branch.child("lwsPresentationValue");
+        putText(row, "presentation", title == null ? branch.childText("presentationValue") : localized(title));
+        return row;
+      }).toList());
     }
     return out;
   }

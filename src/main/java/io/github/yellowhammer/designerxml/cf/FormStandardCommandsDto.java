@@ -38,6 +38,9 @@ public final class FormStandardCommandsDto {
   /** То же для стандартных команд таблицы: у них своя приставка и свои подписи. */
   public Map<String, String> tableLabels;
 
+  /** Команды поля табличного документа в порядке Конфигуратора. */
+  public Map<String, String> spreadsheetLabels;
+
   /** Команды, которые стоят у правого края панели, в том порядке, в каком идут там. */
   public List<String> atRight;
 

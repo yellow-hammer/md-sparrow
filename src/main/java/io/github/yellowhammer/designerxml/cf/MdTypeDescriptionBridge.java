@@ -58,6 +58,7 @@ public final class MdTypeDescriptionBridge {
     // Табличный и форматированный документ: у реквизита формы конфигуратор объявляет префикс у самого типа
     NS_BY_PREFIX.put("mxl", "http://v8.1c.ru/8.2/data/spreadsheet");
     NS_BY_PREFIX.put("fd", "http://v8.1c.ru/8.2/data/formatted-document");
+    NS_BY_PREFIX.put("chart", "http://v8.1c.ru/8.2/data/chart");
   }
 
   private MdTypeDescriptionBridge() {

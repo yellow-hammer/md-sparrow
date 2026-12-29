@@ -29,6 +29,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -83,6 +85,32 @@ class MdObjectPropertiesVersionsTest {
     MdObjectPropertiesDto after = MdObjectPropertiesEdit.readDto(objectXml, version);
     assertThat(after.report.useStandardCommands).isEqualTo(expected);
     assertThat(after.synonym).isEqualTo(dto.synonym);
+  }
+
+  @ParameterizedTest
+  @EnumSource(SchemaVersion.class)
+  void typePropertiesRoundTrip(SchemaVersion version) throws Exception {
+    checkTypeChange(MdObjectAddType.DEFINED_TYPE, version, dto -> dto.valueType);
+    checkTypeChange(MdObjectAddType.FILTER_CRITERION, version, dto -> dto.valueType);
+    checkTypeChange(MdObjectAddType.COMMON_ATTRIBUTE, version, dto -> dto.commonAttribute.type);
+    checkTypeChange(MdObjectAddType.SESSION_PARAMETER, version, dto -> dto.sessionParameter.type);
+    checkTypeChange(MdObjectAddType.COMMON_COMMAND, version, dto -> dto.commonCommand.commandParameterType);
+  }
+
+  private void checkTypeChange(MdObjectAddType kind, SchemaVersion version,
+      Function<MdObjectPropertiesDto, MdTypeDescriptionDto> property) throws Exception {
+    Path file = writeGolden(kind, version, kind.namePrefix() + "Проверка");
+    MdObjectPropertiesDto dto = MdObjectPropertiesEdit.readDto(file, version);
+    MdTypeDescriptionDto type = property.apply(dto);
+    type.types = List.of("xs:boolean");
+    type.stringQualifiers = null;
+    MdObjectPropertiesEdit.writeDto(file, version, dto);
+
+    MdObjectPropertiesDto saved = MdObjectPropertiesEdit.readDto(file, version);
+    assertThat(property.apply(saved).types).as("%s, %s", kind, version).containsExactly("xs:boolean");
+    assertThat(property.apply(saved).stringQualifiers).isNull();
+    assertThat(saved.synonym).isEqualTo(dto.synonym);
+    assertThat(saved.comment).isEqualTo(dto.comment);
   }
 
   /** Пишет объект из эталона формата и возвращает DTO после записи без изменений. */

@@ -39,10 +39,16 @@ public final class FormItemPropertyChangeDto {
   /** Новое значение как в файле; не задано - свойство убирается из файла. */
   public String value;
 
-  /** Новое составное значение. Без обоих значений свойство убирается. */
+  /** Новое составное значение. Отсутствие всех значений означает сброс. */
   public FormStructuredProperty structuredValue;
 
+  /** Изменения полей внутри существующего свойства. */
+  public FormNestedProperty.Change nestedValue;
+
+  /** Состав команд формы или элемента. */
+  public FormCommandSelection commandSet;
+
   public boolean clearing() {
-    return structuredValue == null && (value == null || value.isEmpty());
+    return commandSet == null && nestedValue == null && structuredValue == null && (value == null || value.isEmpty());
   }
 }

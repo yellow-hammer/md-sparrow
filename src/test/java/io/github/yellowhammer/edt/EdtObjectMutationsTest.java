@@ -88,6 +88,37 @@ class EdtObjectMutationsTest {
     }
   }
 
+  @Test
+  void protectsJournalReferences() throws Exception {
+    Path root = source();
+    String document = "_ДемоПеремещениеТоваров";
+    String attribute = "Организация";
+    copy(fixture.resolve("DocumentJournals"), root.resolve("DocumentJournals"));
+    copy(fixture.resolve("Documents/" + document), root.resolve("Documents/" + document));
+    Path file = root.resolve("Documents/" + document + "/" + document + ".mdo");
+    Path configuration = root.resolve("Configuration/Configuration.mdo");
+    Path journal = root.resolve("DocumentJournals/_ДемоСкладскиеДокументы/_ДемоСкладскиеДокументы.mdo");
+    String original = Files.readString(journal);
+    String reference = "Document." + document + ".Attribute." + attribute;
+    assertThat(original).contains(reference);
+    String contents = Files.readString(configuration);
+    assertThatThrownBy(() -> EdtObjectMutations.delete(configuration, file, "Document", document))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> EdtChildMutations.delete(file, null, null, "attributes", attribute))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(configuration)).isEqualTo(contents);
+    assertThat(Files.readString(journal)).isEqualTo(original);
+    assertThatThrownBy(() -> EdtChildMutations.rename(file, null, null, "attributes", attribute, attribute + "Новая"))
+        .isInstanceOf(IllegalStateException.class);
+    assertThat(Files.readString(journal)).isEqualTo(original);
+    EdtSupportRules.removeSupport(configuration, EdtSupportRules.read(configuration).generationId);
+    EdtChildMutations.rename(file, null, null, "attributes", attribute, attribute + "Новая");
+    assertThat(Files.readString(journal)).isEqualTo(original.replace(reference, reference + "Новая"));
+    EdtObjectMutations.rename(configuration, file, "Document", document, document + "Новый");
+    assertThat(Files.readString(journal)).isEqualTo(original.replace(reference, reference + "Новая")
+        .replace("Document." + document, "Document." + document + "Новый"));
+  }
+
   private static List<String> catalogs(Path root) throws IOException {
     return EdtConfigurationLists.names(root.resolve("Configuration/Configuration.mdo"), model, "Catalog");
   }

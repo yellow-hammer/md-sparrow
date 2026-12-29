@@ -142,10 +142,6 @@ public final class EdtObjectGraph {
     if (feature.equals("registerRecords")) {
       return RECORDS_BY_OWNER.getOrDefault(objectType, RelationKind.DOCUMENT_POSTING_REGISTERS);
     }
-    // Основание ввода бизнес-процесса диаграмма не показывает
-    if (feature.equals("basedOn") && objectType.equals("BusinessProcess")) {
-      return null;
-    }
     return BY_FEATURE.get(feature);
   }
 

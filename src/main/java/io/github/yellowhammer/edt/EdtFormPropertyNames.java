@@ -47,6 +47,13 @@ final class EdtFormPropertyNames {
   /** Словарь выгрузки последней версии: свойства элементов только прибавляются. */
   private static volatile Map<String, List<FormItemPropertyDto>> designer;
 
+  /** Имена видов 1C:EDT, у которых отличается написание в выгрузке 1C:Конфигуратор. */
+  static final Map<String, String> KIND_ALIASES = Map.of("SpreadsheetDocumentField", "SpreadSheetDocumentField");
+
+  static String designerKind(String kind) {
+    return KIND_ALIASES.getOrDefault(kind, kind);
+  }
+
   private EdtFormPropertyNames() {
   }
 
@@ -58,7 +65,7 @@ final class EdtFormPropertyNames {
    * @return описание свойства из словаря выгрузки либо {@code null}, если такого у конфигуратора нет
    */
   static FormItemPropertyDto property(String kind, String name) {
-    for (FormItemPropertyDto property : designer().getOrDefault(kind, List.of())) {
+    for (FormItemPropertyDto property : designer().getOrDefault(designerKind(kind), List.of())) {
       if (property.name.equalsIgnoreCase(name)) {
         return property;
       }

@@ -47,6 +47,22 @@ class MdTypeDescriptionSerialTest {
   Path temp;
 
   @Test
+  void диаграммуМожноВернутьПослеСменыТипа() throws Exception {
+    Path source = Ssl31SubmodulePaths.projectRoot().resolve("src/cf/DataProcessors/ОценкаПроизводительности.xml");
+    Path file = Files.copy(source, temp.resolve(source.getFileName()));
+    var original = MdObjectPropertiesEdit.readDto(file, SchemaVersion.V2_20);
+    var changed = MdObjectPropertiesEdit.readDto(file, SchemaVersion.V2_20);
+    var chart = changed.attributes.stream().filter(item -> "Диаграмма".equals(item.name)).findFirst().orElseThrow();
+    assertThat(chart.type.types).containsExactly("chart:Chart");
+    chart.type.types.set(0, "xs:boolean");
+    MdObjectPropertiesEdit.writeDto(file, SchemaVersion.V2_20, changed);
+    MdObjectPropertiesEdit.writeDto(file, SchemaVersion.V2_20, original);
+    var restored = MdObjectPropertiesEdit.readDto(file, SchemaVersion.V2_20);
+    assertThat(restored.attributes.stream().filter(item -> chart.name.equals(item.name)).findFirst().orElseThrow().type.types)
+      .containsExactly("chart:Chart");
+  }
+
+  @Test
   void compositeTypeKeepsSchemaOrderOfQualifiers() throws Exception {
     Path source = Ssl31SubmodulePaths.projectRoot().resolve(CATALOG);
     Path xml = temp.resolve(source.getFileName().toString());

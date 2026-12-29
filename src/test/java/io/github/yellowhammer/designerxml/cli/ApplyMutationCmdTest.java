@@ -23,7 +23,13 @@ package io.github.yellowhammer.designerxml.cli;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.cf.ChildChoiceProperties;
+import io.github.yellowhammer.designerxml.cf.MdObjectPropertiesEdit;
+import io.github.yellowhammer.edt.EdtModel;
+import io.github.yellowhammer.edt.EdtObjectProperties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
@@ -37,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Проверяет канал {@code apply-mutation}: кириллические значения приходят из UTF-8 JSON без искажения
@@ -132,6 +139,90 @@ class ApplyMutationCmdTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void multilineForSameNamedAttributeAndColumnIsIndependent(boolean edt, @TempDir Path temp) throws Exception {
+    String name = "_ДемоЗаказПокупателя";
+    Path source = Path.of(edt ? "fixtures/ssl31-edt/ssl31/src/Documents/" + name + "/" + name + ".mdo"
+      : "fixtures/ssl31/src/cf/Documents/" + name + ".xml");
+    Path file = Files.copy(source, temp.resolve(source.getFileName()));
+    String section = "ПартнерыИКонтактныеЛица";
+    var gson = new com.google.gson.Gson();
+    var cli = new CommandLine(new DesignerXmlCli());
+    Path params = temp.resolve("params.json");
+    for (boolean flag : new boolean[] {true, false}) {
+      var patch = Map.of("fields", Map.of(), "synonyms", List.of(), "children", List.of(
+        Map.of("kind", "attributes", "name", "Комментарий", "fields", Map.of("multiLine", flag)),
+        Map.of("kind", "attributes", "name", "Комментарий", "tabularSection", section,
+          "fields", Map.of("multiLine", !flag))));
+      Files.writeString(params, gson.toJson(Map.of("op", "cf-md-object-patch", "objectXml", file.toString(),
+        "schemaVersion", "V2_20", "payloadJson", gson.toJson(patch))));
+      assertThat(cli.execute("apply-mutation", "--params", params.toString())).isZero();
+      var dto = edt ? EdtObjectProperties.readDto(file, EdtModel.bundled())
+        : MdObjectPropertiesEdit.readDto(file, SchemaVersion.V2_20);
+      assertThat(dto.attributes).filteredOn(item -> "Комментарий".equals(item.name))
+        .extracting(item -> item.multiLine).containsExactly(flag);
+      var table = dto.tabularSections.stream().filter(item -> section.equals(item.name)).findFirst().orElseThrow();
+      assertThat(table.multiLine).isNull();
+      assertThat(table.attributes).filteredOn(item -> "Комментарий".equals(item.name))
+        .extracting(item -> item.multiLine).containsExactly(!flag);
+    }
+  }
+
+  private static Path copyTypeLinkSource(boolean edt, Path temp) throws IOException {
+    String name = "НаборыГруппДоступа";
+    Path source = Path.of(edt ? "fixtures/ssl31-edt/ssl31/src/Catalogs/" + name + "/" + name + ".mdo"
+      : "fixtures/ssl31/src/cf/Catalogs/" + name + ".xml");
+    return Files.copy(source, temp.resolve(source.getFileName()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void invalidTypeLinkItemPreventsReadingAndWritingWithoutChangingTheFile(boolean edt, @TempDir Path temp) throws Exception {
+    Path file = copyTypeLinkSource(edt, temp);
+    String attribute = "Пользователь";
+    var before = ChildChoiceProperties.read(file, "attributes", attribute, null);
+    var link = new ChildChoiceProperties.TypeLink(before.typeLink().dataPath(), 1);
+    var next = new ChildChoiceProperties.Data(before.generation(), before.parameters(), before.links(), false,
+      before.fillValue(), before.fillFromData(), link, before.paths());
+    ChildChoiceProperties.write(file, "attributes", attribute, null, next);
+    String saved = Files.readString(file);
+    String tag = edt ? "linkItem" : "xr:LinkItem";
+    String marker = ">" + link.item() + "</" + tag + ">";
+    assertThat(saved).containsOnlyOnce(marker);
+    Files.writeString(file, saved.replace(marker, "> 1.0 </" + tag + ">"));
+    assertThat(ChildChoiceProperties.read(file, "attributes", attribute, null).typeLink()).isEqualTo(link);
+    for (String invalid : List.of("abc", "2147483648", "1.5", "-1")) {
+      String damaged = saved.replace(marker, ">" + invalid + "</" + tag + ">");
+      Files.writeString(file, damaged);
+      assertThatThrownBy(() -> ChildChoiceProperties.read(file, "attributes", attribute, null))
+        .isInstanceOf(IOException.class).hasMessageContaining("номер элемента связи по типу");
+      assertThatThrownBy(() -> ChildChoiceProperties.write(file, "attributes", attribute, null, next))
+        .isInstanceOf(IOException.class).hasMessageContaining("номер элемента связи по типу");
+      assertThat(Files.readString(file)).isEqualTo(damaged);
+    }
+  }
+
+  @Test
+  void typeLinkCanBeClearedAndRestoredInBothFormats(@TempDir Path temp) throws Exception {
+    for (boolean edt : new boolean[] {false, true}) {
+      Path file = copyTypeLinkSource(edt, temp);
+      var initial = ChildChoiceProperties.read(file, "attributes", "Пользователь", null);
+      assertThat(initial.paths()).contains(initial.typeLink().dataPath());
+      for (var link : List.of(new ChildChoiceProperties.TypeLink("", 0), initial.typeLink())) {
+        var before = ChildChoiceProperties.read(file, "attributes", "Пользователь", null);
+        var next = new ChildChoiceProperties.Data(before.generation(), before.parameters(), before.links(), false,
+          before.fillValue(), before.fillFromData(), link, before.paths());
+        ChildChoiceProperties.write(file, "attributes", "Пользователь", null, next);
+        var after = ChildChoiceProperties.read(file, "attributes", "Пользователь", null);
+        assertThat(after.typeLink()).isEqualTo(link);
+        assertThat(after.links()).isEqualTo(initial.links());
+        assertThatThrownBy(() -> ChildChoiceProperties.write(file, "attributes", "Пользователь", null, next))
+          .isInstanceOf(IllegalArgumentException.class);
+      }
+    }
+  }
+
   @Test
   void childChoiceAndFillingWriteInOneBatchWithOtherChildProperties() throws Exception {
     for (boolean edt : new boolean[] {false, true}) {
@@ -149,7 +240,7 @@ class ApplyMutationCmdTest {
       parameters.add(new ChildChoiceProperties.Parameter(-1, "Отбор.Пользователи", array));
       var links = List.of(new ChildChoiceProperties.Link("Отбор.Автор", "Document.Встреча.Attribute.Автор", "DontChange"));
       var cleared = new ChildChoiceProperties.Value("undefined", "", List.of());
-      var next = new ChildChoiceProperties.Data(initial.generation(), parameters, links, false, cleared, true);
+      var next = new ChildChoiceProperties.Data(initial.generation(), parameters, links, false, cleared, true, initial.typeLink(), initial.paths());
       String before = Files.readString(file);
       var scalar = Map.of("fields", Map.of(), "synonyms", List.of(), "children", List.of(
         Map.of("kind", "attributes", "name", "Автор", "fields", Map.of("comment", "Новый комментарий")),
@@ -612,6 +703,45 @@ class ApplyMutationCmdTest {
     assertThat(after).contains("Пояснение из теста");
     // Гранулярность: пустое пояснение раскрылось в локализованную строку.
     assertThat(countLines(after) - countLines(before)).isBetween(0L, 6L);
+  }
+
+  @Test
+  void commonAttributeUsesChoiceEditorWithGeneration() throws Exception {
+    String name = "КомментарийЯзык1";
+    for (Path source : List.of(Path.of("fixtures/ssl31/src/cf/CommonAttributes/КомментарийЯзык1.xml"),
+        Path.of("fixtures/ssl31-edt/ssl31/src/CommonAttributes/КомментарийЯзык1/КомментарийЯзык1.mdo"))) {
+      Path copy = copyToTemp(source);
+      var before = ChildChoiceProperties.read(copy, "commonAttribute", name, null);
+      assertThat(before.fillValue().kind()).isEqualTo("string");
+      assertThat(before.fillValue().text()).isEmpty();
+      var value = new ChildChoiceProperties.Value("string", "Значение & проверка", List.of());
+      var next = new ChildChoiceProperties.Data(before.generation(), before.parameters(), before.links(), false, value, true, before.typeLink(), before.paths());
+      ChildChoiceProperties.write(copy, "commonAttribute", name, null, next);
+      var after = ChildChoiceProperties.read(copy, "commonAttribute", name, null);
+      assertThat(after.fillFromData()).isTrue();
+      assertThat(after.fillValue()).isEqualTo(value);
+      assertThatThrownBy(() ->
+        ChildChoiceProperties.write(copy, "commonAttribute", name, null, next)).isInstanceOf(IllegalArgumentException.class);
+    }
+  }
+
+  @Test
+  void reorderAccountingFlagsPreservesBothGroups() throws Exception {
+    for (Path source : java.util.List.of(
+        Path.of("fixtures/ssl31/src/cf/ChartsOfAccounts/_ДемоОсновной.xml"),
+        Path.of("fixtures/ssl31-edt/ssl31/src/ChartsOfAccounts/_ДемоОсновной/_ДемоОсновной.mdo"))) {
+      Path copy = copyToTemp(source);
+      String before = Files.readString(copy);
+      for (String op : java.util.List.of("cf-md-accounting-flag-reorder", "cf-md-ext-dimension-accounting-flag-reorder")) {
+        String tail = op.contains("ext-dimension") ? ",\"Суммовой\"" : "";
+        String reverse = "\"payloadJson\":" + json("[\"Количественный\",\"Валютный\"" + tail + "]");
+        String restore = "\"payloadJson\":" + json("[\"Валютный\",\"Количественный\"" + tail + "]");
+        run(op, copy, reverse);
+        assertThat(Files.readString(copy)).isNotEqualTo(before);
+        run(op, copy, restore);
+        assertThat(Files.readString(copy)).isEqualTo(before);
+      }
+    }
   }
 
   @Test

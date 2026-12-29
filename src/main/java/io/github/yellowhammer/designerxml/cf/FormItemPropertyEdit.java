@@ -113,6 +113,28 @@ public final class FormItemPropertyEdit {
       throw new IllegalArgumentException("свойство " + name + " записано атрибутом, точечная запись его не меняет");
     }
     MdObjectXmlRegions.Region current = item.properties().get(name);
+    if (change.commandSet != null) {
+      String body = change.commandSet.designer(xml, current, item.type(), change);
+      if (change.commandSet.excluded().isEmpty()) {
+        return current == null ? Optional.empty() : Optional.of(FormLocalizedProperty.remove(xml, current.start(), current.end()));
+      }
+      return Optional.of(current == null ? insertion(xml, item, body) : new XmlGranularPatch.Replacement(
+          current.start(), current.end(), XmlGranularPatch.formatReplacementPreservingIndent(xml, current.start(), body)));
+    }
+    if (change.nestedValue != null && current == null && "UserVisible".equals(name)) {
+      FormNestedProperty.checkVisibility(change);
+      return Optional.of(insertion(xml, item, "<UserVisible" + FormAppearance.namespace(xml, "xr:Common")
+          + "><xr:Common>false</xr:Common></UserVisible>"));
+    }
+    if (change.nestedValue != null) {
+      var patch = FormNestedProperty.designerPatch(xml,
+          new io.github.yellowhammer.edt.EdtObjectRegions.Region(item.start(), item.end()), change);
+      return Optional.of(new XmlGranularPatch.Replacement(patch.start(), patch.end(), patch.text()));
+    }
+    // Сброс тоже меняет XML. Вложенное значение нельзя удалять через редактор простых свойств.
+    if ("complex".equals(spec.kind)) {
+      throw new IllegalArgumentException("свойство " + name + " составное, точечная запись его не меняет");
+    }
     boolean appearance = FormStructuredProperty.supportedKind(spec.kind);
     FormStructuredProperty value = change.structuredValue;
     if (value != null && (!appearance || change.value != null)) {
@@ -236,6 +258,8 @@ public final class FormItemPropertyEdit {
     FormContentDto content = FormContentRead.read(bytes, version);
     for (FormItemPropertyChangeDto change : changes) {
       Map<String, String> properties = content.properties;
+      var nested = content.nestedProperties;
+      var commands = content.excludedCommands;
       Map<String, FormStructuredProperty> structured = content.structuredProperties;
       if (change.itemId != null) {
         FormItemDto item = findItem(content.items, change.itemId);
@@ -243,7 +267,17 @@ public final class FormItemPropertyEdit {
           throw new IllegalStateException("после записи в форме нет элемента " + change.itemId);
         }
         properties = item.properties;
+        nested = item.nestedProperties;
+        commands = item.excludedCommands;
         structured = item.structuredProperties;
+      }
+      if (change.commandSet != null) {
+        change.commandSet.verify(commands);
+        continue;
+      }
+      if (change.nestedValue != null) {
+        change.nestedValue.verify(nested.get(change.property));
+        continue;
       }
       String written = properties.get(change.property);
       FormStructuredProperty appearance = structured.get(change.property);

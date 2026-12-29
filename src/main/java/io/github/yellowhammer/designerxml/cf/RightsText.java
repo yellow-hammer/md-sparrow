@@ -187,6 +187,139 @@ final class RightsText {
     }
   }
 
+  List<RoleRightsFile.Template> templates() {
+    return root.children("restrictionTemplate").stream()
+      .map(node -> new RoleRightsFile.Template(node.value("name"), node.value("condition"))).toList();
+  }
+
+  /** Существующие блоки меняем по имени, не пересобирая права и условия их применения. */
+  void setTemplates(List<RoleRightsFile.Template> templates) {
+    var pending = new LinkedHashMap<String, RoleRightsFile.Template>();
+    var names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    for (var item : templates) {
+      if (item == null || item.name() == null || item.name().isBlank() || item.condition() == null
+          || item.condition().isBlank()) {
+        throw new IllegalArgumentException("Укажите имя и текст шаблона ограничения.");
+      }
+      String name = item.name().split("\\(", 2)[0].trim();
+      if (!name.matches("[\\p{L}_][\\p{L}_\\p{Nd}]*") || !names.add(name)) {
+        throw new IllegalArgumentException("Некорректное или повторяющееся имя шаблона: " + name);
+      }
+      pending.put(item.name(), item);
+    }
+    String eol = XmlLines.newline(text);
+    for (Element node : root.children("restrictionTemplate")) {
+      String signature = node.value("name");
+      var item = pending.remove(signature);
+      if (item == null) {
+        String name = signature.split("\\(", 2)[0].trim();
+        if (!names.contains(name)) {
+          var call = java.util.regex.Pattern.compile("(?iu)#\\s*" + java.util.regex.Pattern.quote(name)
+            + "(?![\\p{L}\\p{Nd}_])");
+          boolean used = root.children("object").stream()
+            .anyMatch(block -> call.matcher(text.substring(block.start, block.end)).find())
+            || templates.stream().anyMatch(other -> call.matcher(other.condition()).find());
+          if (used) {
+            throw new IllegalArgumentException("Шаблон «" + name + "» используется в ограничениях доступа.");
+          }
+        }
+        patches.add(remove(node));
+      } else if (!node.value("condition").equals(item.condition())) {
+        Element condition = node.child("condition");
+        if (condition == null) {
+          throw new IllegalArgumentException("У шаблона нет условия: " + signature);
+        }
+        patches.add(new Replacement(condition.start, condition.end,
+          "<condition>" + conditionXml(item.condition(), eol) + "</condition>"));
+      }
+    }
+    if (!pending.isEmpty()) {
+      if (root.empty()) {
+        throw new IllegalArgumentException("В файле прав нет секции для шаблонов.");
+      }
+      StringBuilder added = new StringBuilder();
+      for (var item : pending.values()) {
+        added.append("\t<restrictionTemplate>").append(eol)
+          .append("\t\t<name>").append(escapeXml(item.name())).append("</name>").append(eol)
+          .append("\t\t<condition>").append(conditionXml(item.condition(), eol)).append("</condition>").append(eol)
+          .append("\t</restrictionTemplate>").append(eol);
+      }
+      int at = lineStart(root.closeStart);
+      patches.add(new Replacement(at, at, added.toString()));
+    }
+  }
+
+  Right right(String object, String name) {
+    Block block = block(object);
+    return block == null ? null : block.rights().stream()
+      .filter(item -> name.equalsIgnoreCase(item.name())).findFirst().orElse(null);
+  }
+
+  void editRestrictions(String object, String name, List<ObjectRights.Restriction> rows) {
+    Right right = right(object, name);
+    if (right == null) {
+      throw new IllegalArgumentException("Не найдено право " + name);
+    }
+    String eol = XmlLines.newline(text);
+    List<Element> originals = right.node().children("restrictionByCondition");
+    var used = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    var kept = new TreeSet<Integer>();
+    StringBuilder added = new StringBuilder();
+    for (ObjectRights.Restriction row : rows) {
+      if (row == null || row.condition() == null || row.condition().isBlank() || row.fields() == null) {
+        throw new IllegalArgumentException("Заполните условие ограничения.");
+      }
+      StringBuilder fields = new StringBuilder();
+      if (row.fields().isEmpty() && !used.add("")) {
+        throw new IllegalArgumentException("Для прочих полей уже задано условие.");
+      }
+      for (String field : row.fields()) {
+        if (field == null || field.isBlank() || !used.add(field)) {
+          throw new IllegalArgumentException("Пустое или повторное поле ограничения.");
+        }
+        fields.append("\t\t\t\t<field>").append(escapeXml(field)).append("</field>").append(eol);
+      }
+      if (row.index() == null) {
+        added.append("\t\t\t<restrictionByCondition>").append(eol).append(fields)
+          .append("\t\t\t\t<condition>").append(conditionXml(row.condition(), eol)).append("</condition>").append(eol)
+          .append("\t\t\t</restrictionByCondition>").append(eol);
+        continue;
+      }
+      if (row.index() < 0 || row.index() >= originals.size() || !kept.add(row.index())) {
+        throw new IllegalArgumentException("Состав ограничений изменился. Откройте права заново.");
+      }
+      Element rule = originals.get(row.index());
+      Element condition = rule.child("condition");
+      if (condition == null || condition.empty() || !condition.children.isEmpty() || rule.children("condition").size() != 1) {
+        throw new IllegalArgumentException("Нестандартное условие. Откройте файл прав роли.");
+      }
+      var old = rule.children("field");
+      if (!old.stream().map(field -> field.value().trim()).toList().equals(row.fields())) {
+        for (Element field : old) {
+          patches.add(remove(field));
+        }
+        int at = lineStart(condition.start);
+        patches.add(new Replacement(at, at, fields.toString()));
+      }
+      if (!condition.value().equals(row.condition())) {
+        patches.add(new Replacement(condition.openEnd, condition.closeStart, conditionXml(row.condition(), eol)));
+      }
+    }
+    for (int i = 0; i < originals.size(); i++) {
+      if (!kept.contains(i)) {
+        patches.add(remove(originals.get(i)));
+      }
+    }
+    if (!added.isEmpty()) {
+      int at = lineStart(right.node().closeStart);
+      patches.add(new Replacement(at, at, added.toString()));
+    }
+  }
+
+  private static String conditionXml(String value, String eol) {
+    return escapeXml(value.replace("\r\n", "\n")).replace("\n", eol);
+  }
+
   String updated() {
     return XmlGranularPatch.apply(text, patches);
   }

@@ -66,7 +66,8 @@ public final class FormContentRead {
    */
   public static FormContentDto read(byte[] utf8Xml, SchemaVersion version) throws JAXBException {
     FormContentDto dto = readForm(JaxbReflect.value(DesignerXml.unmarshal(version, new ByteArrayInputStream(utf8Xml))));
-    dto.excludedCommands = FormCommandSetReader.excludedCommands(utf8Xml);
+    FormCommandSetReader.read(utf8Xml, dto);
+    FormNestedProperty.readDesigner(utf8Xml, dto);
     return dto;
   }
 
@@ -92,6 +93,7 @@ public final class FormContentRead {
         FormCommandDto c = new FormCommandDto();
         c.name = JaxbReflect.getStringOptional(command, "getName");
         c.title = titleText(command);
+        c.picture = FormAppearance.read("picture", JaxbReflect.getOptional(command, "getPicture"));
         c.toolTip = LocalStringSync.first(JaxbReflect.getOptional(command, "getToolTip"));
         Object action = JaxbReflect.getOptional(command, "getAction");
         c.action = action == null ? null : JaxbReflect.getStringOptional(action, "getValue");
@@ -116,6 +118,7 @@ public final class FormContentRead {
     dto.name = JaxbReflect.getStringOptional(attribute, "getName");
     dto.title = titleText(attribute);
     dto.type = MdTypeDescriptionBridge.read(JaxbReflect.getOptional(attribute, "getType"));
+    dto.required = "SHOW_ERROR".equals(JaxbReflect.enumNameOptional(attribute, "getFillCheck"));
     dto.main = JaxbReflect.getBooleanOptional(attribute, "isMainAttribute");
     Object settings = JaxbReflect.getOptional(attribute, "getSettings");
     if (FormDynamicListDto.in(dto.type)) {
@@ -187,6 +190,8 @@ public final class FormContentRead {
     dto.titleLocation = enumText(JaxbReflect.getOptional(item, "getTitleLocation"));
     dto.representation = enumText(JaxbReflect.getOptional(item, "getRepresentation"));
     dto.visible = booleanOrNull(JaxbReflect.getOptional(item, "isVisible"));
+    Object userVisible = JaxbReflect.getOptional(item, "getUserVisible");
+    dto.userVisible = booleanOrNull(JaxbReflect.getOptional(userVisible, "isCommon"));
     dto.enabled = booleanOrNull(JaxbReflect.getOptional(item, "isEnabled"));
     dto.readOnly = booleanOrNull(JaxbReflect.getOptional(item, "isReadOnly"));
     dto.width = decimalText(JaxbReflect.getOptional(item, "getWidth"));

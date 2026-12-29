@@ -86,6 +86,26 @@ class FormCommandInterfaceTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
+  void changesPlacementAndResetsVisibility(boolean edt) throws Exception {
+    Path form = copy(DEMO, edt);
+    Item initial = read(form, edt).getFirst();
+    edit(form, edt, new Edit("edit", "navigation", 0, NOTES, "", "FormNavigationPanelSeeAlso", null));
+    Item moved = read(form, edt).getFirst();
+    assertThat(moved.parameter()).isEmpty();
+    assertThat(moved.group()).isEqualTo("FormNavigationPanelSeeAlso");
+    assertThat(moved.visible()).isEqualTo(initial.visible());
+    edit(form, edt, new Edit("edit", "navigation", 0, NOTES, initial.parameter(), initial.group(), null));
+    edit(form, edt, new Edit("visibility", "navigation", 0, NOTES, null, null, false));
+    edit(form, edt, new Edit("resetVisibility", "navigation", 0, NOTES, null, null, null));
+    Item result = read(form, edt).getFirst();
+    assertThat(result.visible()).isNull();
+    assertThat(result.defaultVisible()).isEqualTo(initial.defaultVisible());
+    assertThat(result.parameter()).isEqualTo(initial.parameter());
+    assertThat(result.group()).isEqualTo(initial.group());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
   void commonVisibilityDoesNotRemoveRoleSettings(boolean edt) throws Exception {
     Path form = copy(DEMO, edt);
     String source = Files.readString(form);

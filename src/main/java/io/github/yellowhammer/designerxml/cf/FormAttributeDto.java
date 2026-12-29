@@ -36,6 +36,9 @@ public final class FormAttributeDto {
 
   public MdTypeDescriptionDto type;
 
+  /** У реквизита или колонки формы включена проверка заполнения ShowError. */
+  public boolean required;
+
   /** Основной реквизит формы. */
   public boolean main;
 

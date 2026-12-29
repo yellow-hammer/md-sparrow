@@ -73,7 +73,7 @@ public final class EdtObjectStructure {
     EdtNode node = EdtObjectReader.read(objectMdo);
 
     MdObjectStructureDto dto = new MdObjectStructureDto();
-    dto.kind = decapitalize(node.kind());
+    dto.kind = EdtContractNames.objectKind(node.kind());
     dto.internalName = node.name();
     dto.attributes = nodes(node.list("attributes"), model);
     dto.tabularSections = tabularSections(node, model);
@@ -84,6 +84,7 @@ public final class EdtObjectStructure {
     dto.standardTabularSections = standardTabularSections(node, dto.kind);
     dto.commandSynonyms = synonyms(node.list("commands"));
     dto.childSynonyms = childSynonyms(node, model);
+    collectRequired(dto, node, "");
 
     fillLists(dto, node);
     if ("ExternalDataSource".equals(node.kind())) {
@@ -191,6 +192,22 @@ public final class EdtObjectStructure {
     }
   }
 
+  /** Проверка заполнения у полей объекта, его табличных частей и их колонок. */
+  private static void collectRequired(MdObjectStructureDto dto, EdtNode owner, String prefix) {
+    for (String feature : List.of("standardAttributes", "attributes", "dimensions", "resources",
+        "addressingAttributes", "tableFields", "tabularSections", "standardTabularSections")) {
+      for (EdtNode field : owner.list(feature)) {
+        String path = prefix + field.name();
+        if ("ShowError".equals(field.property("fillChecking"))) {
+          dto.requiredFields.add(path);
+        }
+        if ("tabularSections".equals(feature) || "standardTabularSections".equals(feature)) {
+          collectRequired(dto, field, path + ".");
+        }
+      }
+    }
+  }
+
   /** Синонимы полей данных: измерения, ресурсы и прочие узлы, которые в дереве идут именами. */
   private static Map<String, String> childSynonyms(EdtNode node, EdtModel model) {
     Map<String, String> synonyms = new LinkedHashMap<>();
@@ -262,10 +279,5 @@ public final class EdtObjectStructure {
       sections.add(section);
     }
     return sections;
-  }
-
-  /** Вид объекта в терминах контракта: {@code Catalog} - {@code catalog}. */
-  private static String decapitalize(String kind) {
-    return kind.isEmpty() ? kind : Character.toLowerCase(kind.charAt(0)) + kind.substring(1);
   }
 }

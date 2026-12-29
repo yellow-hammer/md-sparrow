@@ -67,18 +67,15 @@ public final class EdtFormItemProperties {
       "ManagedFormButtonType", "Button");
 
   /**
-   * Элементы без своего перечисления видов.
+   * Элементы с отдельным классом метамодели.
    *
-   * Таблица, подсказка и кнопка описаны одним классом: вид у них один, и он
-   * совпадает с именем класса.
+   * Для автоматической панели общих свойств группы недостаточно. Только в её
+   * классе задано autoFill, которое при отсутствии значения выключено.
    */
-  private static final List<String> SINGLE_KINDS = List.of("Table", "ExtendedTooltip", "Button");
+  private static final List<String> SINGLE_KINDS = List.of("Table", "ExtendedTooltip", "Button", "AutoCommandBar");
 
   /** Многоязычная строка: заголовок, подсказка, пояснение. */
   private static final String LOCAL_STRING = "LocalStringMapEntry";
-
-  /** Написание вида у панели, если оно расходится со схемой. */
-  private static final Map<String, String> ALIASES = Map.of("SpreadsheetDocumentField", "SpreadSheetDocumentField");
 
   private EdtFormItemProperties() {
   }
@@ -136,7 +133,7 @@ public final class EdtFormItemProperties {
     if (form.getEClassifier("Form") instanceof EClass formClass) {
       dictionary.put("Form", properties("Form", formClass, null, version));
     }
-    ALIASES.forEach((kind, alias) -> {
+    EdtFormPropertyNames.KIND_ALIASES.forEach((kind, alias) -> {
       List<FormItemPropertyDto> properties = dictionary.get(kind);
       if (properties != null) {
         dictionary.putIfAbsent(alias, properties);
@@ -215,7 +212,6 @@ public final class EdtFormItemProperties {
         && reference.isContainment();
   }
 
-  /** Описание одного свойства: вид значения и допустимые варианты. */
   /** Свойство метамодели EDT под именем и значениями конфигуратора. */
   private static FormItemPropertyDto property(EStructuralFeature feature, FormItemPropertyDto designer, SchemaVersion version) {
     FormItemPropertyDto dto = new FormItemPropertyDto();
@@ -239,8 +235,18 @@ public final class EdtFormItemProperties {
     Object fallback = feature instanceof EAttribute attribute ? attribute.getDefaultValue() : null;
     if (fallback != null) {
       dto.defaultValue = EdtFormPropertyNames.value(designer, String.valueOf(fallback));
+    } else if ("AutoMarkIncomplete".equals(designer.name) && "EBooleanObject".equals(feature.getEType().getName())) {
+      // Для автоотметки 1C:EDT различает явное «Нет» и отсутствие значения («Авто»).
+      dto.kind = designer.kind;
+      dto.values = designer.values;
+      dto.defaultValue = designer.defaultValue;
     }
     return dto;
+  }
+
+  /** Дополнительные пути к данным, без основной привязки элемента и её отдельной проверки. */
+  static boolean auxiliaryDataPath(EStructuralFeature feature) {
+    return feature instanceof EReference && !feature.isMany() && feature.getName().endsWith("DataPath");
   }
 
   /** Вид значения свойства в терминах панели. */
@@ -248,7 +254,7 @@ public final class EdtFormItemProperties {
     if (feature.getEType() instanceof EEnum) {
       return "enum";
     }
-    if (feature.getEType().getName().equals(LOCAL_STRING)) {
+    if (feature.getEType().getName().equals(LOCAL_STRING) || auxiliaryDataPath(feature)) {
       return "string";
     }
     if (feature instanceof EReference) {

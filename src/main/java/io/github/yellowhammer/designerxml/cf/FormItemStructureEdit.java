@@ -706,7 +706,7 @@ public final class FormItemStructureEdit {
   }
 
   /** Объект конфигурации, чей тип у реквизита формы: {@code cfg:CatalogObject.Товары}. */
-  private static Optional<MdObjectStructureDto> objectOf(FormAttributeDto attribute, ObjectLookup lookup)
+  static Optional<MdObjectStructureDto> objectOf(FormAttributeDto attribute, ObjectLookup lookup)
     throws IOException, JAXBException {
     if (attribute.type == null || attribute.type.types == null || attribute.type.types.size() != 1) {
       return Optional.empty();

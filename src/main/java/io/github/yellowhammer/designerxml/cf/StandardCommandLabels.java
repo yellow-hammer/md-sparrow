@@ -147,6 +147,7 @@ public final class StandardCommandLabels {
     FormStandardCommandsDto dto = new FormStandardCommandsDto();
     dto.labels = ofForm();
     dto.tableLabels = ofTable();
+    dto.spreadsheetLabels = LABELS.spreadsheet;
     dto.atRight = atRight();
     dto.autoCommandBar = ofAutoCommandBar();
     dto.tableCommandBar = ofTableCommandBar();
@@ -172,6 +173,7 @@ public final class StandardCommandLabels {
     private final String platformVersion;
     private final Map<String, String> form;
     private final Map<String, String> table;
+    private final Map<String, String> spreadsheet;
     private final List<String> atRight;
     private final Map<String, List<FormStandardCommandDto>> autoCommandBar;
     private final Map<String, List<FormStandardCommandDto>> tableCommandBar;
@@ -180,6 +182,7 @@ public final class StandardCommandLabels {
       platformVersion = root.get("platformVersion").getAsString();
       form = readLabels(root, "form");
       table = readLabels(root, "table");
+      spreadsheet = readLabels(root, "spreadsheet");
       List<String> right = new ArrayList<>();
       JsonArray rightNode = root.getAsJsonArray("atRight");
       if (rightNode != null) {

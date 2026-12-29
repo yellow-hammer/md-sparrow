@@ -141,7 +141,11 @@ public final class MdObjectPropertiesEdit {
       throw new IllegalArgumentException("file not found: " + objectXml);
     }
     byte[] bytes = Files.readAllBytes(objectXml);
-    return ConfigurationLanguage.with(objectXml, () -> readDto(bytes, version));
+    MdObjectPropertiesDto dto = ConfigurationLanguage.with(objectXml, () -> readDto(bytes, version));
+    if ("subsystem".equals(dto.kind)) {
+      dto.languageCodes = ConfigurationLanguage.codesOf(objectXml);
+    }
+    return dto;
   }
 
   /**
@@ -474,6 +478,15 @@ public final class MdObjectPropertiesEdit {
   private static MdObjectPropertiesDto readSubsystem(Object sub) {
     Object props = JaxbReflect.get(sub, "getProperties");
     MdObjectPropertiesDto dto = base(props, "subsystem");
+    Object picture = JaxbReflect.getOptional(props, "getPicture");
+    dto.picture = picture == null ? "" : java.util.Objects.toString(JaxbReflect.getOptional(picture, "getRef"), "");
+    dto.explanations = new java.util.LinkedHashMap<>();
+    Object text = JaxbReflect.getOptional(props, "getExplanation");
+    if (text != null) {
+      for (Object item : JaxbReflect.list(text, "getItem")) {
+        dto.explanations.put(JaxbReflect.getString(item, "getLang"), JaxbReflect.getString(item, "getContent"));
+      }
+    }
     Object content = JaxbReflect.get(props, "getContent");
     if (content != null) {
       dto.contentRefs.addAll(MdListTypeRefs.readItemTexts(JaxbReflect.list(content, "getItem")));
@@ -592,6 +605,10 @@ public final class MdObjectPropertiesEdit {
    */
   private static void readPaletteProperties(Object props, MdNamedPropertyDto dto) {
     dto.toolTip = LocalStringSync.first(JaxbReflect.getOptional(props, "getToolTip"));
+    dto.multiLine = (Boolean) JaxbReflect.getOptional(props, "isMultiLine");
+    dto.extendedEdit = (Boolean) JaxbReflect.getOptional(props, "isExtendedEdit");
+    dto.format = LocalStringSync.first(JaxbReflect.getOptional(props, "getFormat"));
+    dto.editFormat = LocalStringSync.first(JaxbReflect.getOptional(props, "getEditFormat"));
     dto.fillChecking = JaxbReflect.enumNameOptional(props, "getFillChecking");
     dto.indexing = JaxbReflect.enumNameOptional(props, "getIndexing");
     dto.fullTextSearch = JaxbReflect.enumNameOptional(props, "getFullTextSearch");
@@ -616,6 +633,18 @@ public final class MdObjectPropertiesEdit {
       if (toolTip != null) {
         LocalStringSync.setOrPut(toolTip, d.toolTip);
       }
+    }
+    if (d.format != null) {
+      MdPropertiesBridgeSupport.ensureAndSetRu(props, "getFormat", "setFormat", d.format);
+    }
+    if (d.editFormat != null) {
+      MdPropertiesBridgeSupport.ensureAndSetRu(props, "getEditFormat", "setEditFormat", d.editFormat);
+    }
+    if (d.extendedEdit != null) {
+      JaxbReflect.setOptional(props, "setExtendedEdit", d.extendedEdit);
+    }
+    if (d.multiLine != null) {
+      JaxbReflect.setOptional(props, "setMultiLine", d.multiLine);
     }
     JaxbReflect.setEnumOrKeep(props, "setFillChecking", d.fillChecking);
     JaxbReflect.setEnumOrKeep(props, "setIndexing", d.indexing);
@@ -644,9 +673,12 @@ public final class MdObjectPropertiesEdit {
       List<MdChoiceParameterDto> out = new ArrayList<>();
       for (Object item : JaxbReflect.<Object>listOptional(parameters, "getItem")) {
         Object value = JaxbReflect.getOptional(item, "getValue");
-        out.add(new MdChoiceParameterDto(
-          JaxbReflect.getStringOptional(item, "getName"),
-          value == null ? "" : MdListTypeRefs.readItemTexts(List.of(value)).stream().findFirst().orElse("")));
+        // У фиксированного массива в строку переводим значения, иначе туда попадёт адрес объекта JAXB.
+        Object nested = value == null ? null : JaxbReflect.getOptional(value, "getValue");
+        List<Object> values = nested instanceof List<?> list ? new ArrayList<>(list)
+          : value == null ? List.of() : List.of(value);
+        out.add(new MdChoiceParameterDto(JaxbReflect.getStringOptional(item, "getName"),
+          String.join(", ", MdListTypeRefs.readItemTexts(values))));
       }
       if (!out.isEmpty()) {
         dto.choiceParameters = out;
@@ -722,6 +754,27 @@ public final class MdObjectPropertiesEdit {
     String syn = dto.synonym == null ? "" : dto.synonym;
     LocalStringSync.setOrPut(JaxbReflect.get(props, "getSynonym"), syn);
     JaxbReflect.set(props, "setComment", dto.comment == null ? "" : dto.comment);
+    if (dto.explanations != null) {
+      Object explanation = JaxbReflect.ensure(props, "getExplanation", "setExplanation");
+      List<Object> items = JaxbReflect.list(explanation, "getItem");
+      items.clear();
+      dto.explanations.forEach((lang, content) -> {
+        Object item = JaxbReflect.newInstance(explanation.getClass().getPackageName() + ".LocalStringItemType");
+        JaxbReflect.set(item, "setLang", lang);
+        JaxbReflect.set(item, "setContent", content);
+        items.add(item);
+      });
+    }
+    Object old = JaxbReflect.getOptional(props, "getPicture");
+    if (dto.picture != null && !dto.picture.equals(old == null ? "" : java.util.Objects.toString(JaxbReflect.getOptional(old, "getRef"), ""))) {
+      JaxbReflect.set(props, "setPicture", null);
+      Object picture = JaxbReflect.ensure(props, "getPicture", "setPicture");
+      if (!dto.picture.isEmpty()) {
+        JaxbReflect.set(picture, "setRef", dto.picture);
+        JaxbReflect.set(picture, "setLoadTransparent", false);
+      }
+    }
+    applyScalars(props, dto);
     Object ch = JaxbReflect.get(sub, "getChildObjects");
     if (ch == null) {
       return;
@@ -732,7 +785,6 @@ public final class MdObjectPropertiesEdit {
     List<Object> nested = JaxbReflect.list(ch, "getSubsystem");
     nested.clear();
     nested.addAll(new ArrayList<>(dto.nestedSubsystems));
-    applyScalars(props, dto);
   }
 
   private static <T> void validateNamed(List<MdNamedPropertyDto> dtos, List<T> xml, String label) {
@@ -846,7 +898,7 @@ public final class MdObjectPropertiesEdit {
       case "externalReport", "externalDataProcessor" -> readCatalogLikeChildren(objectNode, dto);
       // Регистры бухгалтерии и расчёта: измерения, ресурсы и реквизиты как у
       // остальных регистров; перерасчёты приходят общим чтением состава
-      case "accountingRegister", "calculationRegister", "queue" -> readRegisterChildren(objectNode, dto);
+      case "accountingRegister", "calculationRegister", "queue", "sequence" -> readRegisterChildren(objectNode, dto);
       default -> {
       }
     }
@@ -863,6 +915,9 @@ public final class MdObjectPropertiesEdit {
     if ("sequence".equals(kind)) {
       dto.documents = readRefTexts(props, "getDocuments");
       dto.registerRecords = readRefTexts(props, "getRegisterRecords");
+    }
+    if ("filterCriterion".equals(kind) || "definedType".equals(kind)) {
+      dto.valueType = MdTypeDescriptionBridge.read(JaxbReflect.getOptional(props, "getType"));
     }
     if ("filterCriterion".equals(kind)) {
       readRefList(props, "getContent", dto);
@@ -1123,7 +1178,8 @@ public final class MdObjectPropertiesEdit {
     for (Object resource : JaxbReflect.<Object>listOptional(childObjects, "getResource")) {
       dto.resources.add(namedDto(resource));
     }
-    for (Object attribute : JaxbReflect.<Object>list(childObjects, "getAttribute")) {
+    // У последовательности из этих разделов есть только измерения.
+    for (Object attribute : JaxbReflect.<Object>listOptional(childObjects, "getAttribute")) {
       dto.attributes.add(namedDto(attribute));
     }
   }

@@ -65,6 +65,26 @@ class MdObjectAddGoldenTest {
 
   @ParameterizedTest
   @EnumSource(SchemaVersion.class)
+  void удалениеПослеДобавленияУбираетОписаниеИЗаписьВСоставе(SchemaVersion version) throws Exception {
+    Path cf = workspace.resolve(version.name());
+    EmptyCfScaffold.writeEmptyTree(cf, CfLayout.DEFAULT_CONFIGURATION_NAME, null, null, null, version);
+    Path configuration = cf.resolve(CfLayout.CONFIGURATION_XML);
+    for (MdObjectAddType kind : MdObjectAddType.values()) {
+      if (!kind.existsIn(version)) {
+        continue;
+      }
+      String name = MdObjectAdd.addWithNextAvailableName(configuration, version, kind, null, false);
+      Path file = CfLayout.objectXmlInSubdir(cf, kind.cfSubdir(), name);
+      assertThat(MdObjectPropertiesEdit.readDto(file, version).internalName).as(kind.name()).isEqualTo(name);
+      CfMdObjectMutations.delete(configuration, file, kind.configurationXmlTag(), name);
+      assertThat(file).doesNotExist();
+      assertThat(ConfigurationChildObjectLister.listNames(configuration, version, kind.configurationXmlTag()))
+        .doesNotContain(name);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(SchemaVersion.class)
   void каждыйВидСовпадаетСВыгрузкойПлатформы(SchemaVersion version) throws Exception {
     Path cf = workspace.resolve(version.name());
     EmptyCfScaffold.writeEmptyTree(cf, CfLayout.DEFAULT_CONFIGURATION_NAME, null, null, null, version);

@@ -849,6 +849,15 @@ class DcsSettingsParameterTest {
     setChartType(dcs, Map.of("type", "v8ui:ChartType", "decoded", "Pie3D"));
     assertThat(read(dcs)).isEqualTo(before);
 
+    for (String label : List.of("Value", "SeriesValue")) {
+      setParameter(dcs, Map.of("section", "output", "path", CHART_PATH,
+        "parameter", "ТипДиаграммы.ВидПодписей", "value", Map.of("type", "v8ui:ChartLabelType", "decoded", label)));
+      var parent = parameterByName(chartParameters(dcs), "ТипДиаграммы");
+      var nested = list(parent.get("items")).get(0);
+      assertThat(map(list(nested.get("value")).get(0))).containsEntry("text", label);
+    }
+    assertThat(read(dcs)).isEqualTo(before);
+
     // смена лексемы правит только значение: под-параметр остаётся байтами исходника
     setChartType(dcs, Map.of("type", "v8ui:ChartType", "decoded", "Column"));
     String column = replaceFirst(before,

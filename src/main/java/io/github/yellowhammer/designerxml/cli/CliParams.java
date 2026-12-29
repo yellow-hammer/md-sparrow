@@ -101,6 +101,7 @@ final class CliParams {
   java.util.List<String> epfDirs;
   java.util.List<String> erfDirs;
   String tag;
+  java.util.List<String> roles;
   String name;
   String oldName;
   String newName;

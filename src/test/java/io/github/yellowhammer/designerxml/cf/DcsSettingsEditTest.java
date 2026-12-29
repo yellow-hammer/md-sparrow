@@ -110,6 +110,32 @@ class DcsSettingsEditTest {
   @TempDir Path tempDir;
 
   @Test
+  void userExpressionAndSettingKeepSiblingItems() throws Exception {
+    Path dcs = copySchema("src/cf/Reports/ПользователиПоПодразделениям/Templates/Макет/Ext/Template.xml");
+    String variant = "Основной";
+    String path = "ПользовательскиеПоля.Тест";
+    String id = "97fe9590-4cc6-4aff-8a53-82dd86d9cc29";
+    DcsSettingsEdit.setUserField(dcs, SchemaVersion.V2_20, variant, Map.of(
+      "dataPath", path, "create", true, "title", "Сумма", "detailExpression", "1", "totalExpression", "2"));
+    DcsSettingsEdit.setUserField(dcs, SchemaVersion.V2_20, variant, Map.of(
+      "dataPath", path, "title", "Сумма & итог", "detailExpression", "3"));
+    DcsSettingsEdit.setUserSetting(dcs, SchemaVersion.V2_20, variant, Map.of(
+      "userSettingID", id, "viewMode", "QuickAccess", "userSettingPresentation", "Отбор & поиск"));
+    var settings = map(variants(info(dcs, variant)).get(0).get("settings"));
+    var fields = list(settings.get("userFields"));
+    assertThat(fields.get(0)).containsEntry("title", "Вышестоящее подразделение");
+    assertThat(fields.get(fields.size() - 1)).containsEntry("dataPath", path)
+      .containsEntry("title", "Сумма & итог").containsEntry("detailExpression", "3")
+      .containsEntry("totalExpression", "2");
+    String edited = Files.readString(dcs);
+    assertThat(edited).contains("Отбор &amp; поиск").contains("QuickAccess").contains(id);
+    assertThatThrownBy(() -> DcsSettingsEdit.setUserField(dcs, SchemaVersion.V2_20, variant,
+      Map.of("dataPath", path, "create", true, "title", "Ещё", "detailExpression", "1")))
+      .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(dcs)).isEqualTo(edited);
+  }
+
+  @Test
   void addVariantWritesPlatformBlockAtRootEnd() throws Exception {
     Path dcs = copySchema(DYNAMICS);
     String before = Files.readString(dcs, StandardCharsets.UTF_8);

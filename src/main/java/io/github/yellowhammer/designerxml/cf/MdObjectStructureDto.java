@@ -22,7 +22,9 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Структура объекта метаданных для дерева IDE.
@@ -32,6 +34,8 @@ public final class MdObjectStructureDto {
   public String kind;
   public String internalName;
   public List<MdNodeDto> attributes;
+  /** Пути к полям с проверкой заполнения ShowError относительно объекта, включая колонки частей. */
+  public final Set<String> requiredFields = new LinkedHashSet<>();
   public List<MdTabularSectionDto> tabularSections;
   /**
    * Стандартные табличные части: виды субконто плана счетов, базовые, ведущие и вытесняющие виды

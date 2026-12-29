@@ -21,6 +21,7 @@
  */
 package io.github.yellowhammer.designerxml.cf;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.util.List;
@@ -33,13 +34,8 @@ final class MdObjectPropertyChecks {
   private MdObjectPropertyChecks() {
   }
 
-  static void check(Path file, MdObjectPropertiesDto before, MdObjectPropertiesDto after) {
-    if (before.documentJournal != null && after.documentJournal != null
-        && !AdoptedStates.ADOPTED.equals(before.objectBelonging)
-        && !before.documentJournal.registeredDocuments.isEmpty()
-        && after.documentJournal.registeredDocuments.isEmpty()) {
-      throw new IllegalArgumentException("В журнале " + before.internalName + " должен остаться хотя бы один документ.");
-    }
+  static void check(Path file, MdObjectPropertiesDto before, MdObjectPropertiesDto after) throws IOException {
+    ObjectComposition.checkDocumentLinks(file, before, after);
     if (before.catalog != null && after.catalog != null) {
       String prefix = "Catalog." + before.internalName + ".StandardAttribute.";
       checkInput(before.catalog, after.catalog, prefix + "Code", before.catalog.codeLength, after.catalog.codeLength, "Код");

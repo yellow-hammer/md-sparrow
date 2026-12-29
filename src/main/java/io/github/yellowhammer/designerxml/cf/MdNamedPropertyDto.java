@@ -45,6 +45,13 @@ public final class MdNamedPropertyDto {
   /** Подсказка на русском. */
   @LocalString
   public String toolTip;
+  /** Многострочный режим, если он предусмотрен у этого вида узла. */
+  public Boolean multiLine;
+  public Boolean extendedEdit;
+  @LocalString
+  public String format;
+  @LocalString
+  public String editFormat;
   /** Проверка заполнения: {@code DONT_CHECK}, {@code SHOW_ERROR}. */
   public String fillChecking;
   /** Индексирование: {@code DONT_INDEX}, {@code INDEX}, {@code INDEX_WITH_ADDITIONAL_ORDER}. */

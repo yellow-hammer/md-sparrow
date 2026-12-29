@@ -46,6 +46,11 @@ public final class MdCommonAttributePropertiesDto {
   public String toolTip;
   public boolean passwordMode;
   public boolean multiLine;
+  public boolean extendedEdit;
+  @LocalString
+  public String format;
+  @LocalString
+  public String editFormat;
   public String mask;
   public String quickChoice;
   public String createOnInput;

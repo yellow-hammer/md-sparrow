@@ -257,6 +257,10 @@ final class EdtTypeDescription {
     if (isFamily(name)) {
       return new Typed(CONFIGURATION_PREFIX + ":" + name, true);
     }
+    // У диаграммы своё пространство имён. Найденный по суффиксу ChartType задаёт только вид диаграммы.
+    if ("Chart".equals(name)) {
+      return new Typed("chart:Chart", false);
+    }
     DesignerTypeSchemas.Declared declared = declared(name);
     if (declared != null) {
       return new Typed(declared.text(), false);

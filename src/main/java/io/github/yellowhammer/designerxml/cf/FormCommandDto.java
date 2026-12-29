@@ -34,6 +34,9 @@ public final class FormCommandDto {
   /** Подсказка команды на языке конфигурации. */
   public String toolTip;
 
+  /** Картинка команды, которую наследуют кнопки без собственной картинки. */
+  public FormStructuredProperty picture;
+
   /** Процедура-обработчик команды в модуле формы. */
   public String action;
 }

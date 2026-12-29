@@ -34,12 +34,48 @@ public final class MdObjectPropertiesJsonCoalesce {
   }
 
   /**
+   * Дополняет частичное изменение подсистемы. Пропущенный перевод сохраняется.
+   *
+   * @param incoming правки из редактора
+   * @param baseline свойства из файла
+   */
+  public static void mergeSubsystem(MdObjectPropertiesDto incoming, MdObjectPropertiesDto baseline) {
+    if (!"subsystem".equals(baseline.kind)) {
+      return;
+    }
+    if (incoming.picture == null) {
+      incoming.picture = baseline.picture;
+    } else if (!incoming.picture.isEmpty() && !incoming.picture.equals(baseline.picture)
+        && "unsupported".equals(FormStructuredProperty.picture(incoming.picture).variant())) {
+      throw new IllegalArgumentException("Выберите общую или стандартную картинку.");
+    }
+    var translations = new java.util.LinkedHashMap<String, String>();
+    if (baseline.explanations != null) {
+      translations.putAll(baseline.explanations);
+    }
+    if (incoming.explanations != null) {
+      incoming.explanations.forEach((code, text) -> {
+        if (code == null || !code.matches("[a-zA-Z0-9_-]+") || text == null) {
+          throw new IllegalArgumentException("Укажите код языка и текст пояснения.");
+        }
+        if (text.isEmpty()) {
+          translations.remove(code);
+        } else {
+          translations.put(code, text);
+        }
+      });
+    }
+    incoming.explanations = translations;
+  }
+
+  /**
    * Мутирует {@code incoming}: null-поля и пустые списки, которые Gson не заполнил, подставляются из {@code baseline}.
    */
   public static void coalesceFromBaseline(MdObjectPropertiesDto incoming, MdObjectPropertiesDto baseline) {
     if (incoming == null || baseline == null) {
       return;
     }
+    mergeSubsystem(incoming, baseline);
     if (incoming.synonym == null) {
       incoming.synonym = baseline.synonym;
     }
@@ -98,6 +134,9 @@ public final class MdObjectPropertiesJsonCoalesce {
       incoming.nestedSubsystems = baseline.nestedSubsystems == null
         ? new ArrayList<>()
         : new ArrayList<>(baseline.nestedSubsystems);
+    }
+    if (incoming.valueType == null) {
+      incoming.valueType = baseline.valueType;
     }
     if (incoming.contentRefs == null) {
       incoming.contentRefs = baseline.contentRefs == null

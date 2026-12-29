@@ -412,7 +412,7 @@ public final class FormScaffold {
       textElement(out, "Type", buttonType, in, eol);
       textElement(out, "CommandName", item.commandName(), in, eol);
     }
-    if (kind.family() == FormItemKind.Family.FIELD) {
+    if (kind.family() == FormItemKind.Family.FIELD || kind.family() == FormItemKind.Family.BUTTON) {
       textElement(out, "DataPath", item.dataPath, in, eol);
     }
     if (kind.family() == FormItemKind.Family.ADDITION) {

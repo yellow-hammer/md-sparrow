@@ -64,6 +64,7 @@ import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary;
 import io.github.yellowhammer.designerxml.cf.FormItemKind;
 import io.github.yellowhammer.designerxml.cf.FormContentRead;
+import io.github.yellowhammer.designerxml.cf.FormFillChecking;
 import io.github.yellowhammer.designerxml.cf.FormListSchema;
 import io.github.yellowhammer.designerxml.cf.GoldenScaffold;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesEdit;
@@ -89,6 +90,7 @@ import io.github.yellowhammer.edt.EdtObjectStructure;
 import io.github.yellowhammer.edt.EdtPropertyEnums;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertyEnums;
 import io.github.yellowhammer.designerxml.cf.MdObjectOpen;
+import io.github.yellowhammer.designerxml.cf.FormGlobalCommands;
 import io.github.yellowhammer.designerxml.cf.MdObjectStructureDto;
 import io.github.yellowhammer.designerxml.cf.MdObjectStructureRead;
 import io.github.yellowhammer.designerxml.cf.ProjectMetadataGraphBuilder;
@@ -195,12 +197,14 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-md-standard-attributes-get",
     "cf-md-characteristics-options",
     "cf-object-composition-get",
+    "cf-filter-criterion-fields",
     "cf-md-subsystem-command-interface-get",
     "external-artifact-properties-get",
     "cf-form-content-get",
     "cf-form-item-properties",
     "cf-form-item-kinds",
     "cf-form-standard-commands",
+    "cf-form-global-commands",
     "cf-dcs-info",
     "cf-dcs-settings-info",
     "cf-dcs-validate",
@@ -422,6 +426,10 @@ final class ReadJsonCmd implements Callable<Integer> {
           ? EdtFormItemStructureEdit.itemKinds(p.reqPath(p.formXml, "formXml"), EdtModel.bundled())
           : FormItemKind.available(p.version(), null));
       }
+      case "cf-form-global-commands": {
+        Path configuration = p.reqPath(p.configurationXml, "configurationXml");
+        return gson.toJson(FormGlobalCommands.read(configuration, EdtLayout.isObjectFile(configuration) ? null : p.version()));
+      }
       case "cf-form-standard-commands": {
         return gson.toJson(StandardCommandLabels.dto());
       }
@@ -438,6 +446,9 @@ final class ReadJsonCmd implements Callable<Integer> {
         FormContentDto dto = EdtLayout.isFormFile(p.formXml)
           ? EdtFormContent.read(form, EdtModel.bundled())
           : FormContentRead.read(form, p.version());
+        dto.requiredPaths = FormFillChecking.requiredPaths(dto,
+            p.configurationXml == null || p.configurationXml.isBlank() ? null : p.path(p.configurationXml),
+            EdtLayout.isFormFile(p.formXml) ? null : p.version());
         return gson.toJson(dto);
       }
       case "cf-role-rights-get": {
@@ -522,9 +533,19 @@ final class ReadJsonCmd implements Callable<Integer> {
         // Стандартные команды состава видны и без файла настроек, как в конфигураторе
         boolean configuration = subsystemXml.endsWith(CfLayout.CONFIGURATION_XML)
             || subsystemXml.endsWith(EdtLayout.CONFIGURATION_MDO);
-        model.put("contentCommands", configuration ? java.util.List.of()
-            : SubsystemCommandInterfaceFile.contentCommands(subsystemXml, readObject(subsystemXml, p).contentRefs));
+        java.util.List<String> commands = configuration ? java.util.List.of()
+            : SubsystemCommandInterfaceFile.contentCommands(subsystemXml, readObject(subsystemXml, p).contentRefs);
+        model.put("contentCommands", commands);
+        var defaults = SubsystemCommandInterfaceFile.commandDefaults(subsystemXml, commands);
+        model.put("commandDefaults", defaults);
+        if (p.roles != null) {
+          model.put("allowedCommands", SubsystemCommandInterfaceFile.allowedCommands(subsystemXml, defaults, p.roles));
+        }
         return gson.toJson(model);
+      }
+      case "cf-filter-criterion-fields": {
+        Path file = p.reqPath(p.objectXml, "objectXml");
+        return gson.toJson(ObjectComposition.criterionFields(file, EdtLayout.isObjectFile(file) ? null : p.version()));
       }
       case "cf-object-composition-get": {
         var object = p.reqPath(p.objectXml, "objectXml");

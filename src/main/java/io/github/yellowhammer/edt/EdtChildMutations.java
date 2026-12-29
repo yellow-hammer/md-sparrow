@@ -25,6 +25,7 @@ import static io.github.yellowhammer.edt.EdtXmlText.escape;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -40,6 +41,8 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
+import io.github.yellowhammer.designerxml.cf.DocumentJournalReferences;
+import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 
 /**
@@ -157,6 +160,16 @@ public final class EdtChildMutations {
       String oldName,
       String newName) throws IOException {
     requireName(newName);
+    boolean attribute = owner == null && "attributes".equals(feature)
+        && objectMdo.toAbsolutePath().getParent().getParent().endsWith("Documents");
+    if (attribute && objectMdo.getFileSystem() == FileSystems.getDefault()) {
+      try (var session = WriteSession.open()) {
+        rename(session.path(objectMdo), owner, ownerName, feature, oldName, newName);
+        session.publish();
+      }
+      return;
+    }
+    var journals = attribute ? DocumentJournalReferences.prepare(objectMdo, oldName, newName) : null;
     edit(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       Region node = requireChild(xml, parent, feature, oldName);
@@ -169,6 +182,9 @@ public final class EdtChildMutations {
       }
       return new Edit(name.start(), name.end(), "<name>" + escape(newName) + "</name>");
     });
+    if (journals != null) {
+      journals.write();
+    }
   }
 
   /**
@@ -183,6 +199,9 @@ public final class EdtChildMutations {
    */
   public static void delete(Path objectMdo, String owner, String ownerName, String feature, String name)
       throws IOException {
+    if (owner == null && "attributes".equals(feature)) {
+      DocumentJournalReferences.ensureUnused(objectMdo, name);
+    }
     edit(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       Region node = requireChild(xml, parent, feature, name);

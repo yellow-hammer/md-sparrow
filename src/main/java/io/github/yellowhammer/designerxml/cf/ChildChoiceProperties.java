@@ -28,6 +28,7 @@ import io.github.yellowhammer.edt.EdtSupportRules;
 import javax.xml.datatype.DatatypeConstants;
 import javax.xml.datatype.DatatypeFactory;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -46,10 +47,11 @@ public final class ChildChoiceProperties {
   private static final String CORE = "http://v8.1c.ru/8.1/data/core";
   private static final String APP = "http://v8.1c.ru/8.2/managed-application/core";
   private static final String PARAMETERS = "ChoiceParameters";
+  private static final String TYPE_LINK = "LinkByType";
   private static final String LINKS = "ChoiceParameterLinks";
   private static final String FILL_VALUE = "FillValue";
   private static final String FILL_FROM_DATA = "FillFromFillingValue";
-  private static final Set<String> FORM_PROPERTIES = Set.of(PARAMETERS, LINKS, FILL_VALUE, FILL_FROM_DATA,
+  private static final Set<String> FORM_PROPERTIES = Set.of(PARAMETERS, LINKS, TYPE_LINK, "linkByType", FILL_VALUE, FILL_FROM_DATA,
     "choiceParameters", "choiceParameterLinks", "fillValue", "fillFromFillingValue");
   private static final Pattern NUMBER = Pattern.compile("[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)");
   private static final Pattern REFERENCE = Pattern.compile("[\\p{L}\\p{Nd}_-]+(?:[.][\\p{L}\\p{Nd}_-]+)+");
@@ -72,8 +74,11 @@ public final class ChildChoiceProperties {
   public record Link(String name, String dataPath, String mode) {
   }
 
+  public record TypeLink(String dataPath, int item) {
+  }
+
   public record Data(String generation, List<Parameter> parameters, List<Link> links, boolean readonly,
-                     Value fillValue, Boolean fillFromData) {
+                     Value fillValue, Boolean fillFromData, TypeLink typeLink, List<String> paths) {
   }
 
   public static Data read(Path file, String kind, String name, String section) throws IOException {
@@ -99,6 +104,14 @@ public final class ChildChoiceProperties {
 
   /** У реквизита и у его владельца могут быть отдельные правила поддержки. */
   public static void ensureEditable(Path file, String kind, String name, String section) throws IOException {
+    if ("commonAttribute".equals(kind)) {
+      if (EdtLayout.isObjectFile(file)) {
+        EdtSupportRules.ensureEditable(file);
+      } else {
+        SupportRules.ensureEditable(file);
+      }
+      return;
+    }
     String element = switch (kind) {
       case "attributes" -> section == null ? "attribute" : "tabular-attribute";
       case "dimensions" -> "dimension";
@@ -121,6 +134,7 @@ public final class ChildChoiceProperties {
     final String eol;
     final String indent;
     final Element owner;
+    final List<String> paths = new ArrayList<>();
     final String childId;
     final boolean fullAttribute;
     final boolean readonly;
@@ -134,6 +148,17 @@ public final class ChildChoiceProperties {
       Element object = edt ? root : root.children.stream()
         .filter(node -> MdObjectXmlRegions.MD_CLASSES.equals(node.namespace)).findFirst()
         .orElseThrow(() -> new IOException("В файле нет объекта метаданных."));
+      if ("commonAttribute".equals(kind)) {
+        owner = properties(object);
+        if (!"CommonAttribute".equals(object.local) || section != null
+            || !owner.value(edt ? "name" : "Name").equals(name)) {
+          throw new IllegalArgumentException("Общий реквизит не найден: " + name);
+        }
+        childId = object.attributes.getOrDefault("uuid", name);
+        fullAttribute = true;
+        readonly = adopted(owner);
+        return;
+      }
       String feature = CF_FEATURES.get(kind);
       if (feature == null || name == null || name.isBlank() || section != null && !kind.equals("attributes")) {
         throw new IllegalArgumentException("Укажите реквизит, измерение или ресурс.");
@@ -141,9 +166,28 @@ public final class ChildChoiceProperties {
       Element container = section == null ? object : child(object, "tabularSections", "TabularSection", section);
       Element target = child(container, kind, feature, name);
       owner = properties(target);
+      String prefix = object.local + "." + properties(object).value(tag("Name"));
+      collectPaths(object, prefix);
+      if (section != null) {
+        collectPaths(container, prefix + ".TabularSection." + section);
+      }
       childId = object.attributes.getOrDefault("uuid", "") + ":" + target.attributes.getOrDefault("uuid", name);
       fullAttribute = kind.equals("attributes") && section == null;
       readonly = adopted(owner);
+    }
+
+    private void collectPaths(Element parent, String prefix) {
+      Element children = edt ? parent : parent.child("ChildObjects");
+      if (children == null) {
+        return;
+      }
+      for (Element node : children.children) {
+        for (var entry : CF_FEATURES.entrySet()) {
+          if (node.local.equals(edt ? entry.getKey() : entry.getValue()) && properties(node) != owner) {
+            paths.add(prefix + "." + entry.getValue() + "." + properties(node).value(tag("Name")));
+          }
+        }
+      }
     }
 
     private Element child(Element parent, String edtKind, String cfKind, String name) {
@@ -178,7 +222,7 @@ public final class ChildChoiceProperties {
       return wrapper == null ? List.of() : wrapper.children(cfEntry);
     }
 
-    Data data() {
+    Data data() throws IOException {
       var rows = new ArrayList<Parameter>();
       for (Element entry : entries(PARAMETERS, "item")) {
         String name = edt ? entry.value("name") : entry.attributes.getOrDefault("name", "");
@@ -190,9 +234,34 @@ public final class ChildChoiceProperties {
         .collect(java.util.stream.Collectors.joining("\n"));
       Element fill = owner.child(tag(FILL_VALUE));
       Element from = owner.child(tag(FILL_FROM_DATA));
+      Element link = owner.child(tag(TYPE_LINK));
+      String item = link == null ? "" : link.value(tag("LinkItem"));
+      TypeLink typeLink = link == null && !edt ? null : new TypeLink(
+        link == null ? "" : link.value(edt ? "field" : "DataPath"), linkItem(item));
       return new Data(XmlTextRegions.generation(snapshot), rows, links, readonly,
         fill == null && !fullAttribute ? null : readValue(fill),
-        from == null && !fullAttribute ? null : from != null && booleanValue(from.value()));
+        from == null && !fullAttribute ? null : from != null && booleanValue(from.value()), typeLink, List.copyOf(paths));
+    }
+
+    private static int linkItem(String value) throws IOException {
+      String item = value.strip();
+      if (item.isEmpty()) {
+        return 0;
+      }
+      String message = "Некорректный номер элемента связи по типу.";
+      if (!NUMBER.matcher(item).matches()) {
+        throw new IOException(message);
+      }
+      try {
+        // В выгрузке LinkItem имеет тип decimal, а номер элемента должен быть целым.
+        int index = new BigDecimal(item).intValueExact();
+        if (index < 0) {
+          throw new IOException(message);
+        }
+        return index;
+      } catch (NumberFormatException | ArithmeticException e) {
+        throw new IOException(message, e);
+      }
     }
 
     private Link readLink(Element entry) {
@@ -284,6 +353,9 @@ public final class ChildChoiceProperties {
       if (!before.parameters().equals(next.parameters())) {
         patchParameters(before, next, edits);
       }
+      if (next.typeLink() != null && !next.typeLink().equals(before.typeLink())) {
+        replaceTypeLink(next.typeLink(), edits);
+      }
       if (next.fillValue() != null && !next.fillValue().equals(before.fillValue())) {
         if (before.fillValue() == null) {
           throw new IllegalArgumentException("У реквизита нет значения заполнения.");
@@ -297,6 +369,30 @@ public final class ChildChoiceProperties {
         setFillingProperty(FILL_FROM_DATA, text(tag(FILL_FROM_DATA), Boolean.toString(next.fillFromData())), edits);
       }
       return XmlGranularPatch.apply(xml, edits);
+    }
+
+    private void replaceTypeLink(TypeLink link, List<XmlGranularPatch.Replacement> edits) {
+      String path = link.dataPath();
+      Element current = owner.child(tag(TYPE_LINK));
+      if (path == null || !path.isEmpty() && !REFERENCE.matcher(path).matches() || link.item() < 0
+          || path.isEmpty() && link.item() != 0 || !edt && current == null) {
+        throw new IllegalArgumentException("Проверьте путь связи по типу и номер элемента.");
+      }
+      String index = Integer.toString(link.item());
+      String markup = edt
+        ? "<linkByType>" + (link.item() == 0 ? "" : text("linkItem", index)) + text("field", path) + "</linkByType>"
+        : "<LinkByType xmlns:xr=\"" + XR + "\">" + text("xr:DataPath", path) + text("xr:LinkItem", index) + "</LinkByType>";
+      if (path.isEmpty()) {
+        markup = edt ? "" : "<LinkByType/>";
+      }
+      if (current != null) {
+        edits.add(new XmlGranularPatch.Replacement(current.start, current.end, markup));
+      } else {
+        var following = Set.of("choiceHistoryOnInput", "fillValue", "use", "indexing", "fullTextSearch", "dataHistory");
+        int at = owner.children.stream().filter(node -> following.contains(node.local)).mapToInt(node -> node.start)
+          .findFirst().orElse(owner.closeStart);
+        insertBefore(at, indentOfProperties() + markup + eol, edits);
+      }
     }
 
     private void setFillingProperty(String property, String markup, List<XmlGranularPatch.Replacement> edits) {

@@ -107,6 +107,7 @@ public final class FormCompositionEdit {
     String name;
     String title;
     String toolTip;
+    String picture;
     String action;
   }
 
@@ -410,7 +411,7 @@ public final class FormCompositionEdit {
     });
   }
 
-  /** Меняет заголовок, подсказку и действие команды: то, что задано в описании. */
+  /** Меняет заданные свойства команды, сохраняя остальные. */
   public static void setCommand(Path formXml, SchemaVersion version, String name, String definitionJson)
     throws IOException, JAXBException {
     String command = required(name, "name").trim();
@@ -428,15 +429,32 @@ public final class FormCompositionEdit {
       if (def.toolTip != null) {
         localizedChild(xml, entry.start, entry.end, "ToolTip", def.toolTip, "Title").ifPresent(out::add);
       }
+      if (def.picture != null) {
+        Region current = region(xml, entry.start, entry.end, "Picture");
+        if (def.picture.isEmpty()) {
+          if (current != null) {
+            FormAppearance.pictureReference(xml, current.start);
+            out.add(lineRemoval(xml, current.start, current.end));
+          }
+        } else {
+          FormStructuredProperty value = FormStructuredProperty.picture(def.picture)
+            .validated("picture", FormStructuredProperty.PICTURE_VARIANTS, List.of());
+          if (current != null) {
+            out.add(FormAppearance.replacePictureReference(xml, current.start, value));
+          } else {
+            out.add(commandChild(xml, entry, "Picture", FormAppearance.element(xml, "Picture", "picture", value)));
+          }
+        }
+      }
       if (procedure != null && !procedure.isEmpty()) {
-        out.add(action(xml, entry, "<Action>" + escape(procedure) + "</Action>"));
+        out.add(commandChild(xml, entry, "Action", "<Action>" + escape(procedure) + "</Action>"));
       } else if (procedure != null) {
         Region current = region(xml, entry.start, entry.end, "Action");
         if (current != null) {
           out.add(lineRemoval(xml, current.start, current.end));
         }
-      } else if (def.title == null && def.toolTip == null) {
-        throw new IllegalArgumentException("В описании нет ни заголовка, ни подсказки, ни действия команды.");
+      } else if (def.title == null && def.toolTip == null && def.picture == null) {
+        throw new IllegalArgumentException("Не указаны свойства команды.");
       }
       return out;
     }, updated -> requireCommand(updated, command, true));
@@ -1070,21 +1088,26 @@ public final class FormCompositionEdit {
     return lineInsertion(xml, at, indent, elementXml);
   }
 
-  /** Действие команды: на месте прежнего либо перед узлами, которые идут после него. */
-  private static XmlGranularPatch.Replacement action(String xml, FormTree.Entry command, String actionXml) {
-    Region current = region(xml, command.start, command.end, "Action");
+  /** Картинка стоит перед действием, даже когда в команде нет ни одного из этих свойств. */
+  private static XmlGranularPatch.Replacement commandChild(String xml, FormTree.Entry command, String name,
+    String elementXml) {
+    Region current = region(xml, command.start, command.end, name);
     if (current != null) {
-      return new XmlGranularPatch.Replacement(current.start, current.end, actionXml);
+      return new XmlGranularPatch.Replacement(current.start, current.end, elementXml);
     }
     String indent = XmlGranularPatch.currentLineIndent(xml, command.start) + "\t";
     int at = lineStart(xml, xml.lastIndexOf("</", command.end - 1));
+    Region action = region(xml, command.start, command.end, "Action");
+    if (action != null) {
+      at = lineStart(xml, action.start);
+    }
     for (String tag : AFTER_ACTION) {
       Region next = region(xml, command.start, command.end, tag);
       if (next != null) {
         at = Math.min(at, lineStart(xml, next.start));
       }
     }
-    return lineInsertion(xml, at, indent, actionXml);
+    return lineInsertion(xml, at, indent, elementXml);
   }
 
   private record EventRegion(int start, int end, String callType) {

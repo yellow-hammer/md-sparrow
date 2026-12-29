@@ -24,14 +24,17 @@ package io.github.yellowhammer.edt;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 import io.github.yellowhammer.edt.EdtObjectReader.EdtNode;
+import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 import org.eclipse.emf.ecore.EStructuralFeature;
+
+import javax.xml.stream.XMLStreamException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Цвета и шрифты формы в XMI-представлении EDT. */
+/** Картинки, цвета и шрифты формы в XMI-представлении EDT. */
 final class EdtFormAppearance {
 
   private static final String CORE = "http://g5.1c.ru/v8/dt/mcore";
@@ -170,6 +173,16 @@ final class EdtFormAppearance {
       throw new IllegalArgumentException("Для цвета палитры EDT требуется имя цвета, как в конфигурации.");
     }
     return value;
+  }
+
+  /** У PictureRef сам контейнер и вложенный узел ссылки носят одинаковое имя. */
+  static Region pictureReference(String xml, Region owner, FormStructuredProperty picture) throws XMLStreamException {
+    List<Region> refs = EdtObjectRegions.nested(xml, owner, "picture");
+    if (picture == null || "unsupported".equals(picture.variant()) || refs.size() != 1) {
+      throw new IllegalArgumentException("Свойство содержит картинку без поддерживаемой ссылки.");
+    }
+    Region ref = refs.getFirst();
+    return new Region(xml.indexOf('>', ref.start()) + 1, xml.lastIndexOf("</", ref.end() - 1));
   }
 
   static String element(String xml, String name, FormStructuredProperty value, String kind, String indent, String eol) {

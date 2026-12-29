@@ -35,6 +35,35 @@ class RoleRightsFileTest {
 
   @TempDir Path tempDir;
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void правкаШаблонаСохраняетПраваИСоседниеОграничения(boolean edt) throws Exception {
+    Path roles = edt ? Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Roles")
+      : Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Roles");
+    String name = "_ДемоДобавлениеИзменениеКассовыхДокументов";
+    Path source = edt ? roles.resolve(name).resolve(name + ".mdo") : roles.resolve(name + ".xml");
+    Path role = tempDir.resolve(roles.relativize(source));
+    Files.createDirectories(role.getParent());
+    Files.copy(source, role);
+    Path file = RoleRightsFile.rightsPath(role);
+    Files.createDirectories(file.getParent());
+    Files.copy(RoleRightsFile.rightsPath(source), file);
+    var before = RoleRightsFile.read(role);
+    var first = before.templates.getFirst();
+    var changed = new RoleRightsFile.Template(first.name(), first.condition() + "\n// <проверка> &");
+    var templates = new java.util.ArrayList<>(before.templates);
+    templates.set(0, changed);
+    RoleRightsFile.applyEdits(role, List.of(), java.util.Map.of(), templates);
+    var after = RoleRightsFile.read(role);
+    assertThat(after.templates).containsExactlyElementsOf(templates);
+    assertThat(after.objects).usingRecursiveComparison().isEqualTo(before.objects);
+    String written = Files.readString(file);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+      RoleRightsFile.applyEdits(role, List.of(), java.util.Map.of(), List.of()))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("используется");
+    assertThat(Files.readString(file)).isEqualTo(written);
+  }
+
   private Path copyRole() throws Exception {
     Path roles = Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Roles");
     Path source = Files.list(roles).filter(p -> p.toString().endsWith(".xml")).findFirst().orElseThrow();

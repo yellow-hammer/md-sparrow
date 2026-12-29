@@ -35,10 +35,14 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyChangeDto;
+import io.github.yellowhammer.designerxml.cf.FormNestedProperty;
+import io.github.yellowhammer.designerxml.cf.FormCommandSelection;
 import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 
 /**
@@ -77,6 +81,145 @@ class EdtFormItemPropertyEditTest {
     change.property = property;
     change.value = value;
     return change;
+  }
+
+  @Test
+  void restoresHiddenFormCommandsAndChecksTheOriginalSet() throws Exception {
+    Path file = workDir.resolve("Form.form");
+    Files.copy(Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Tasks", "ЗадачаИсполнителя",
+        "Forms", "ФормаЗадачи", "Form.form"), file);
+    var commands = EdtFormContent.read(file, model).excludedCommands;
+    assertThat(commands).contains("Execute", "Activate", "Delete");
+    var request = change(null, "CommandSet", null);
+    request.commandSet = new FormCommandSelection(commands, List.of("Activate"));
+    EdtFormItemPropertyEdit.apply(file, model, List.of(request));
+    assertThat(EdtFormContent.read(file, model).excludedCommands).containsExactly("Activate");
+    var saved = Files.readString(file);
+    assertThatThrownBy(() -> EdtFormItemPropertyEdit.apply(file, model, List.of(request)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(saved);
+    request.commandSet = new FormCommandSelection(List.of("Activate"), List.of());
+    EdtFormItemPropertyEdit.apply(file, model, List.of(request));
+    assertThat(EdtFormContent.read(file, model).excludedCommands).isEmpty();
+    request.commandSet = new FormCommandSelection(List.of(), commands);
+    EdtFormItemPropertyEdit.apply(file, model, List.of(request));
+    assertThat(EdtFormContent.read(file, model).excludedCommands).isEqualTo(commands);
+  }
+
+  @Test
+  void changesOnlyPresentationOfChoiceAndRejectsAnOutdatedRow() throws Exception {
+    Path file = Files.copy(fixture.getParent().resolveSibling("ФормаЭлемента").resolve("Form.form"),
+        workDir.resolve("Form.form"));
+    String original = Files.readString(file);
+    var choice = item(EdtFormContent.read(file, model), "101");
+    var fields = choice.nestedProperties.get("ChoiceList");
+    assertThat(fields).extracting(FormNestedProperty.Field::name).containsExactly("presentation", "value");
+    assertThat(fields.getFirst().detail()).isEqualTo("ru");
+    var request = change(choice.id, "ChoiceList", null);
+    String title = "Задать <курс> & сумму";
+    request.nestedValue = new FormNestedProperty.Change(fields, List.of(title, fields.getLast().value()));
+    EdtFormItemPropertyEdit.apply(file, model, List.of(request));
+    var written = item(EdtFormContent.read(file, model), "101");
+    assertThat(written.choicePresentation).isEqualTo(title);
+    assertThat(written.nestedProperties.get("ChoiceList").getLast()).isEqualTo(fields.getLast());
+    String saved = Files.readString(file);
+    assertThat(saved).isEqualTo(original.replace("вводится вручную", "Задать &lt;курс&gt; &amp; сумму"));
+    assertThatThrownBy(() -> EdtFormItemPropertyEdit.apply(file, model, List.of(request)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(saved);
+  }
+
+  @Test
+  void rejectsInvalidNestedNumberWithoutApplyingOtherChanges() throws Exception {
+    Path file = Files.copy(fixture.getParent().resolveSibling("ФормаЭлемента").resolve("Form.form"),
+        workDir.resolve("Form.form"));
+    String original = Files.readString(file);
+    var field = item(EdtFormContent.read(file, model), "6");
+    var request = change(field.id, "MinValue", null);
+    request.nestedValue = new FormNestedProperty.Change(field.nestedProperties.get("MinValue"), List.of("вчера"));
+    var edits = List.of(change(field.id, "Visible", "false"), request);
+    assertThatThrownBy(() -> EdtFormItemPropertyEdit.apply(file, model, edits))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(original);
+  }
+
+  @Test
+  void spreadsheetKeepsBorderColorInThePaletteAfterSaving() throws Exception {
+    Path original = EdtSupportRules.sourceRoot(fixture).resolve(
+        "DataProcessors/УправлениеПодключениемDSS/Forms/ПодтверждениеПользователя/Form.form");
+    Path file = Files.copy(original, workDir.resolve("Form.form"));
+    FormItemDto field = item(EdtFormContent.read(file, model), "11");
+    assertThat(EdtFormItemProperties.all(model).get(field.type)).extracting(property -> property.name)
+        .contains("BorderColor");
+    var initial = FormStructuredProperty.color("style", null, "FormBackColor");
+    assertThat(field.structuredProperties).containsEntry("BorderColor", initial);
+    var edit = change(field.id, "BorderColor", null);
+    for (var color : List.of(FormStructuredProperty.color("rgb", "#123400", null), initial)) {
+      edit.structuredValue = color;
+      EdtFormItemPropertyEdit.apply(file, model, List.of(edit));
+      FormItemDto saved = item(EdtFormContent.read(file, model), field.id);
+      assertThat(saved.structuredProperties).containsEntry("BorderColor", color);
+      assertThat(saved.dataPath).isEqualTo(field.dataPath);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void запретПоставщикаЗащищаетСвойстваФормыОбъектаИОбщейФормы(boolean common) throws Exception {
+    Path source = EdtSupportRules.sourceRoot(fixture);
+    Path original = common ? source.resolve("CommonForms/ФормаОтчета/Form.form") : fixture;
+    for (Path path : List.of(source.resolve("Configuration/Configuration.mdo"),
+        EdtSupportRules.rulesFile(original), EdtFormItemStructureEdit.ownerMdo(original), original)) {
+      Path copy = workDir.resolve(source.relativize(path));
+      Files.createDirectories(copy.getParent());
+      Files.copy(path, copy);
+    }
+    Path file = workDir.resolve(source.relativize(original));
+    assertThat(EdtSupportRules.objectState(EdtFormItemStructureEdit.ownerMdo(file))).isEqualTo("locked");
+    var edit = common ? change("506", "Picture", null) : change("25", "RowPictureDataPath", null);
+    assertThatThrownBy(() -> EdtFormItemPropertyEdit.apply(file, model, List.of(edit)))
+        .isInstanceOf(IllegalStateException.class).hasMessageContaining("поддержке");
+    assertThat(file).hasSameBinaryContentAs(original);
+
+    EdtSupportRules.removeSupport(file, null);
+    EdtFormItemPropertyEdit.apply(file, model, List.of(edit));
+    var updated = item(EdtFormContent.read(file, model), edit.itemId);
+    assertThat(updated.properties).doesNotContainKey(edit.property);
+    assertThat(updated.structuredProperties).doesNotContainKey(edit.property);
+    assertThat(Files.mismatch(file, original)).isNotEqualTo(-1);
+  }
+
+  @Test
+  void путьККартинкеСтрокиТаблицыМеняетсяОтдельноОтОсновногоПути() throws Exception {
+    Path file = form();
+    String key = "RowPictureDataPath";
+    var original = item(EdtFormContent.read(file, model), "25");
+    assertThat(original.properties).containsEntry(key, "Список.DefaultPicture");
+    assertThat(EdtFormItemProperties.all(model, file).get("Table"))
+        .anyMatch(spec -> key.equals(spec.name) && "string".equals(spec.kind));
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change("25", key, null)));
+    assertThat(item(EdtFormContent.read(file, model), "25").properties).doesNotContainKey(key);
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change("25", key, "Список.DefaultPicture")));
+    var restored = item(EdtFormContent.read(file, model), "25");
+    assertThat(restored.properties).isEqualTo(original.properties);
+    assertThat(restored.dataPath).isEqualTo(original.dataPath);
+  }
+
+  @Test
+  void автоотметкаВозвращаетсяКПроверкеИсточникаБезЗаписиЛитералаАвто() throws Exception {
+    Path file = Files.copy(fixture.getParent().resolveSibling("ФормаЭлемента").resolve("Form.form"),
+        workDir.resolve("Form.form"));
+    String before = Files.readString(file);
+    String id = EdtFormContent.read(file, model).items.stream()
+        .flatMap(group -> group.items.stream())
+        .filter(field -> "НаименованиеПолное".equals(field.name)).findFirst().orElseThrow().id;
+    String property = "AutoMarkIncomplete";
+    for (String mode : List.of("false", "true")) {
+      EdtFormItemPropertyEdit.apply(file, model, List.of(change(id, property, mode)));
+      assertThat(item(EdtFormContent.read(file, model), id).properties).containsEntry(property, mode);
+    }
+    EdtFormItemPropertyEdit.apply(file, model, List.of(change(id, property, null)));
+    assertThat(Files.readString(file)).isEqualTo(before);
   }
 
   @Test
@@ -162,7 +305,9 @@ class EdtFormItemPropertyEditTest {
     Path file = form();
     String before = Files.readString(file);
     EdtFormItemPropertyEdit.apply(file, model, List.of(change(null, "Title", "Новый заголовок формы")));
-    assertThat(EdtFormContent.read(file, model).title).isEqualTo("Новый заголовок формы");
+    var content = EdtFormContent.read(file, model);
+    assertThat(content.title).isEqualTo("Новый заголовок формы");
+    assertThat(content.properties).containsEntry("Title", content.title);
     EdtFormItemPropertyEdit.apply(file, model, List.of(change(null, "Title", null)));
     assertThat(Files.readString(file)).isEqualTo(before);
   }
@@ -226,10 +371,12 @@ class EdtFormItemPropertyEditTest {
 
     String xml = Files.readString(form, StandardCharsets.UTF_8);
     String eol = xml.contains("\r\n") ? "\r\n" : "\n";
-    int button = xml.indexOf("<id>" + BUTTON_ID + "</id>");
-    assertThat(xml.substring(button)).contains(
+    int start = xml.indexOf("<id>" + BUTTON_ID + "</id>");
+    assertThat(xml.substring(start)).contains(
         "<title>" + eol + "          <key>ru</key>" + eol + "          <value>По справочнику</value>" + eol + "        </title>");
-    assertThat(item(EdtFormContent.read(form, model), BUTTON_ID).title).isEqualTo("По справочнику");
+    var button = item(EdtFormContent.read(form, model), BUTTON_ID);
+    assertThat(button.title).isEqualTo("По справочнику");
+    assertThat(button.properties).containsEntry("Title", button.title);
   }
 
   @Test

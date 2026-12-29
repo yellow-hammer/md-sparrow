@@ -352,6 +352,7 @@ class EdtPropertiesMatchDesignerTest {
 
   @Test
   void строениеОбъектовСовпадает() throws Exception {
+    var required = new java.util.TreeSet<String>();
     List<String> mismatches = new ArrayList<>();
     int checked = 0;
 
@@ -370,6 +371,8 @@ class EdtPropertiesMatchDesignerTest {
           checked++;
 
           compare(mismatches, name, "вид", edt.kind, designer.kind);
+          compare(mismatches, name, "проверка заполнения", edt.requiredFields, designer.requiredFields);
+          required.addAll(designer.requiredFields);
           // Имя файла содержимого у форматов своё, а имя и вид формы обязаны совпадать
           compare(mismatches, name, "формы",
               edt.forms.stream().map(item -> item.name + ": " + item.formType).toList(),
@@ -396,6 +399,7 @@ class EdtPropertiesMatchDesignerTest {
 
     assertThat(checked).as("сверено объектов").isGreaterThan(200);
     assertThat(mismatches).as("расхождения строения").isEmpty();
+    assertThat(required).contains("Description", "Code").anyMatch(path -> path.contains("."));
   }
 
   @Test
