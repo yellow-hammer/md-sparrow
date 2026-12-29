@@ -174,6 +174,13 @@ final class StagedFileSystemProvider extends FileSystemProvider {
     }
   }
 
+  /** Замена и удаление могут не читать прежнее содержимое, но обязаны защитить его от потери. */
+  private void observeOriginal(Path key) throws IOException {
+    if (!staged.containsKey(key) && observed.get(key).digest == null) {
+      bytes(key);
+    }
+  }
+
   /** Содержимое файла с учётом промежуточных изменений. */
   private byte[] bytes(Path key) throws IOException {
     Entry entry = staged.get(key);
@@ -364,9 +371,14 @@ final class StagedFileSystemProvider extends FileSystemProvider {
           Files.delete(key);
           journal.add(() -> Files.createDirectory(key));
         } else {
-          byte[] original = Files.readAllBytes(key);
+          byte[] original = checkedOriginal(key);
           Files.delete(key);
-          journal.add(() -> writeAtomically(key, original));
+          journal.add(() -> {
+            if (diskKind(key) != Kind.ABSENT) {
+              throw new StaleInputException(key);
+            }
+            writeAtomically(key, original);
+          });
         }
       }
       for (Path key : directories) {
@@ -375,9 +387,18 @@ final class StagedFileSystemProvider extends FileSystemProvider {
       }
       for (Map.Entry<Path, byte[]> file : files.entrySet()) {
         Path key = file.getKey();
-        byte[] original = Files.isRegularFile(key) ? Files.readAllBytes(key) : null;
+        byte[] original = checkedOriginal(key);
         writer.write(key, file.getValue());
-        journal.add(original == null ? () -> Files.delete(key) : () -> writeAtomically(key, original));
+        journal.add(() -> {
+          if (diskKind(key) != Kind.FILE || !Arrays.equals(file.getValue(), Files.readAllBytes(key))) {
+            throw new StaleInputException(key);
+          }
+          if (original == null) {
+            Files.delete(key);
+          } else {
+            writeAtomically(key, original);
+          }
+        });
       }
     } catch (IOException | RuntimeException failure) {
       for (int i = journal.size() - 1; i >= 0; i--) {
@@ -387,8 +408,33 @@ final class StagedFileSystemProvider extends FileSystemProvider {
           failure.addSuppressed(undo);
         }
       }
+      if (failure.getSuppressed().length != 0) {
+        throw new IOException("Не удалось полностью отменить запись. Проверьте изменённые файлы. "
+          + failure.getSuppressed()[0].getMessage(), failure);
+      }
+      if (failure instanceof StaleInputException stale) {
+        throw stale;
+      }
       throw new IOException("Изменения не записаны, диск возвращён в прежнее состояние: " + failure.getMessage(), failure);
     }
+  }
+
+  /** Пока пишутся предыдущие файлы, следующая цель могла измениться после общей сверки. */
+  private byte[] checkedOriginal(Path key) throws IOException {
+    Observed input = observed.get(key);
+    // Каталог, заменяемый файлом, уже удалён на первом этапе.
+    Kind expected = input.kind == Kind.DIRECTORY ? Kind.ABSENT : input.kind;
+    if (diskKind(key) != expected) {
+      throw new StaleInputException(key);
+    }
+    if (expected == Kind.ABSENT) {
+      return null;
+    }
+    byte[] original = Files.readAllBytes(key);
+    if (input.digest != null && !input.digest.equals(digest(original))) {
+      throw new StaleInputException(key);
+    }
+    return original;
   }
 
   @FunctionalInterface
@@ -399,8 +445,8 @@ final class StagedFileSystemProvider extends FileSystemProvider {
   /** Запись через временный файл рядом: читающий никогда не видит файл наполовину. */
   private static void writeAtomically(Path key, byte[] bytes) throws IOException {
     Path temp = key.resolveSibling("." + key.getFileName() + "." + UUID.randomUUID() + ".tmp");
-    Files.write(temp, bytes);
     try {
+      Files.write(temp, bytes);
       try {
         Files.move(temp, key, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
       } catch (AtomicMoveNotSupportedException e) {
@@ -462,6 +508,9 @@ final class StagedFileSystemProvider extends FileSystemProvider {
       throw new NoSuchFileException(key.toString());
     }
     requireDirectory(key.getParent());
+    if (kind == Kind.FILE && options.contains(StandardOpenOption.TRUNCATE_EXISTING)) {
+      observeOriginal(key);
+    }
     byte[] initial = exists && !options.contains(StandardOpenOption.TRUNCATE_EXISTING) ? bytes(key) : new byte[0];
     putFile(key, initial);
     return new MemoryChannel(initial, true, append, content -> putFile(key, content));
@@ -508,6 +557,9 @@ final class StagedFileSystemProvider extends FileSystemProvider {
     }
     if (kind == Kind.DIRECTORY && !names(key).isEmpty()) {
       throw new DirectoryNotEmptyException(key.toString());
+    }
+    if (kind == Kind.FILE) {
+      observeOriginal(key);
     }
     if (observeKind(key) == Kind.ABSENT) {
       staged.remove(key);

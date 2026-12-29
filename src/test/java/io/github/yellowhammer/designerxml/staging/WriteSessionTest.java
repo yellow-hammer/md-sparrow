@@ -135,6 +135,63 @@ class WriteSessionTest {
   }
 
   @Test
+  void replacementAndDeletionProtectUnreadFile() throws Exception {
+    Path target = root.resolve("Configuration.xml");
+    for (boolean delete : new boolean[] {false, true}) {
+      String original = Files.readString(target);
+      try (WriteSession session = WriteSession.open()) {
+        if (delete) {
+          Files.delete(session.path(target));
+        } else {
+          Files.writeString(session.path(target), "замена");
+        }
+        Files.writeString(target, original + " ");
+        assertThatThrownBy(session::publish).isInstanceOf(StaleInputException.class);
+        assertThat(Files.readString(target)).isEqualTo(original + " ");
+      }
+    }
+  }
+
+  @Test
+  void changedSecondFileRollsBackFirst() throws Exception {
+    Path first = root.resolve("Configuration.xml");
+    Path next = root.resolve("Следующий.xml");
+    String original = Files.readString(first);
+    try (WriteSession session = WriteSession.open()) {
+      Files.writeString(session.path(first), "первый");
+      Files.writeString(session.path(next), "второй");
+      StagedFileSystemProvider.FileWriter real = session.provider().writer;
+      session.provider().writer = (key, bytes) -> {
+        real.write(key, bytes);
+        Files.writeString(next, "внешняя правка");
+      };
+      assertThatThrownBy(session::publish).isInstanceOf(StaleInputException.class);
+    }
+    assertThat(Files.readString(first)).isEqualTo(original);
+    assertThat(Files.readString(next)).isEqualTo("внешняя правка");
+  }
+
+  @Test
+  void rollbackPreservesExternalEdit() throws Exception {
+    Path first = root.resolve("Configuration.xml");
+    try (WriteSession session = WriteSession.open()) {
+      Files.writeString(session.path(first), "первый");
+      Files.writeString(session.path(root.resolve("Следующий.xml")), "второй");
+      StagedFileSystemProvider.FileWriter real = session.provider().writer;
+      session.provider().writer = (key, bytes) -> {
+        if (key.equals(first)) {
+          real.write(key, bytes);
+        } else {
+          Files.writeString(first, "внешняя правка");
+          throw new IOException("сбой записи");
+        }
+      };
+      assertThatThrownBy(session::publish).isInstanceOf(IOException.class).hasMessageContaining("полностью отменить");
+    }
+    assertThat(Files.readString(first)).isEqualTo("внешняя правка");
+  }
+
+  @Test
   void failedPublicationRestoresDisk() throws Exception {
     try (WriteSession session = WriteSession.open()) {
       Path configuration = session.path(root.resolve("Configuration.xml"));
