@@ -28,6 +28,7 @@ import com.google.gson.Gson;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 import io.github.yellowhammer.designerxml.cli.DesignerXmlCli;
+import io.github.yellowhammer.designerxml.jaxb.v2_21.v8_1_dcs_settings.DataCompositionSortOutputType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
@@ -125,6 +126,37 @@ class DcsXsdValidationTest {
     } catch (Exception e) {
       return false;
     }
+  }
+
+  @Test
+  void sortOutputUsesPictureOutputIn221() throws Exception {
+    Path dcs = withSortOutput(SchemaVersion.V2_21, "PictureOutput");
+    assertThat(DcsXsdValidation.validate(dcs, SchemaVersion.V2_21)).containsEntry("ok", true);
+    var value = XmlGraphReader.descendantsLocal(XmlGraphReader.parse(dcs).getDocumentElement(), "value").getFirst();
+    Object decoded = SchemaVersion.V2_21.jaxbContext().createUnmarshaller().unmarshal(value, Object.class).getValue();
+    assertThat(decoded).isEqualTo(DataCompositionSortOutputType.PICTURE_OUTPUT);
+
+    replaceOnce(dcs, "PictureOutput", "OutputPicture");
+    Map<String, Object> result = DcsXsdValidation.validate(dcs, SchemaVersion.V2_21);
+    assertThat(result).containsEntry("ok", false);
+    assertThat(firstError(result).get("message").toString()).contains("OutputPicture");
+  }
+
+  @Test
+  void sortOutputUsesOutputPictureIn222() throws Exception {
+    Path dcs = withSortOutput(SchemaVersion.V2_22, "OutputPicture");
+    assertThat(DcsXsdValidation.validate(dcs, SchemaVersion.V2_22)).containsEntry("ok", true);
+    replaceOnce(dcs, "OutputPicture", "PictureOutput");
+    assertThat(DcsXsdValidation.validate(dcs, SchemaVersion.V2_22)).containsEntry("ok", false);
+  }
+
+  private Path withSortOutput(SchemaVersion version, String spelling) throws Exception {
+    Path source = GoldenSnapshots.format(version).resolve("cf-dcs/CommonTemplates/ОбщийМакет1/Ext/Template.xml");
+    Path dcs = Files.copy(source, Files.createTempDirectory(tempDir, "dcs").resolve("Template.xml"));
+    DcsSettingsEdit.setParameterValue(dcs, version, "Основной", Map.of(
+      "section", "output", "parameter", "ВыводитьСортировку",
+      "value", Map.of("type", "dcsset:DataCompositionSortOutputType", "text", spelling)));
+    return dcs;
   }
 
   // --- отрицательные: ошибки с текстом и местом ------------------------------------------------
