@@ -101,7 +101,12 @@ public final class ObjectRights {
   public static final class Edit {
     public String role;
     public String right;
-    public boolean value;
+    public Boolean value;
+    public List<Restriction> restrictions;
+  }
+
+  /** Номер исходной строки сохраняет связь с её разметкой при удалении соседних условий. */
+  public record Restriction(Integer index, List<String> fields, String condition) {
   }
 
   /** Объект в файлах прав и корень его проекта. */
@@ -231,11 +236,32 @@ public final class ObjectRights {
     RightsText source = new RightsText(text);
     Map<String, Boolean> changes = new LinkedHashMap<>();
     for (Edit edit : edits) {
-      kind.change(changes, edit.right, edit.value);
+      if (edit.value != null) {
+        kind.change(changes, edit.right, edit.value);
+      } else if (edit.restrictions == null) {
+        throw new IllegalArgumentException("Для права не задано значение или условие.");
+      }
     }
     source.edit(target.object(), changes, source.flag("setForNewObjects"), kind.rights(),
       () -> order.insertionPoint(source, target.object()));
-    return source.updated();
+    String result = source.updated();
+    for (Edit edit : edits) {
+      if (edit.restrictions != null) {
+        RightsText current = new RightsText(result);
+        if (!List.of("Read", "Insert", "Update", "Delete").contains(edit.right)) {
+          throw new IllegalArgumentException("Право не поддерживает ограничения доступа: " + edit.right);
+        }
+        if (current.right(target.object(), edit.right) == null && !edit.restrictions.isEmpty()) {
+          // Умолчание роли могло убрать узел при записи флажка. Для условия узел нужен всегда.
+          current.edit(target.object(), Map.of(edit.right, current.flag("setForNewObjects")), null,
+            kind.rights(), () -> order.insertionPoint(current, target.object()));
+        }
+        RightsText updated = new RightsText(current.updated());
+        updated.editRestrictions(target.object(), edit.right, edit.restrictions);
+        result = updated.updated();
+      }
+    }
+    return result;
   }
 
   /** Полные имена объектов в написании конфигурации или расширения, включая саму конфигурацию. */

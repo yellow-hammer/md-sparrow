@@ -151,6 +151,31 @@ class ObjectRightsTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"cf", "edt"})
+  void editRestrictionsKeepsDeniedRightAndNeighbourRules(String format) throws Exception {
+    Project project = copyFixture(format);
+    Path document = project.object("Documents", "Заказ");
+    ObjectRights.Edit row = edit("Кладовщик", "Insert", false);
+    row.value = null;
+    var rule = new ObjectRights.Restriction(0, List.of(), "ГДЕ &Цена < 2");
+    row.restrictions = List.of(rule, new ObjectRights.Restriction(null, List.of("Цена"), "ГДЕ ЛОЖЬ"));
+    ObjectRights.apply(document, List.of(row));
+    var after = role(ObjectRights.read(document), "Кладовщик");
+    assertThat(after.granted).containsExactly("Read");
+    assertThat(after.restrictions.get("Insert")).hasSize(2);
+    assertThat(after.restrictions.get("Insert").get(0)).containsEntry("condition", "ГДЕ &Цена < 2");
+    row.restrictions = List.of(rule, rule);
+    assertThatThrownBy(() -> ObjectRights.apply(document, List.of(row))).isInstanceOf(IllegalArgumentException.class);
+    assertThat(role(ObjectRights.read(document), "Кладовщик").restrictions).isEqualTo(after.restrictions);
+    row.restrictions = List.of(new ObjectRights.Restriction(1, List.of("Склад"), "ГДЕ ЛОЖЬ"));
+    ObjectRights.apply(document, List.of(row));
+    var result = role(ObjectRights.read(document), "Кладовщик");
+    assertThat(result.restrictions.get("Insert")).hasSize(1);
+    assertThat(result.restrictions.get("Insert").get(0)).containsEntry("fields", List.of("Склад"));
+    assertThat(result.granted).containsExactly("Read");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"cf", "edt"})
   void deniedReadBlocksDependentDefaultRights(String format) throws Exception {
     Project project = copyFixture(format);
     Path catalog = project.object("Catalogs", "Товары");

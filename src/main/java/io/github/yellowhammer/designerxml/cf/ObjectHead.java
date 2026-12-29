@@ -73,6 +73,11 @@ public final class ObjectHead {
    * @return шапка; {@link Head#EMPTY}, если файл недоступен
    */
   public static Head read(Path objectXml) {
+    return read(objectXml, Map.of());
+  }
+
+  /** Дополнительные представления читаем за тот же проход только для команд интерфейса. */
+  static Head read(Path objectXml, Map<String, Map<String, String>> presentations) {
     if (!Files.isRegularFile(objectXml)) {
       return Head.EMPTY;
     }
@@ -96,7 +101,9 @@ public final class ObjectHead {
             belonging = text(reader);
           } else if (SYNONYM.equals(element)) {
             readLocalStrings(reader, synonym);
-          } else if (CHILD_OBJECTS.equals(element)) {
+          } else if (presentations.containsKey(element)) {
+          readLocalStrings(reader, presentations.get(element));
+        } else if (CHILD_OBJECTS.equals(element)) {
             // Состав объекта идёт после свойств: дальше читать нечего
             break;
           }

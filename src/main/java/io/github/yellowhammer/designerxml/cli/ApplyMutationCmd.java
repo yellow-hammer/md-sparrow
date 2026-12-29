@@ -122,6 +122,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
   /** Полезная нагрузка cf-role-rights-set: правки прав и флаги по умолчанию. */
   static final class RoleRightsPayload {
     java.util.List<RoleRightsFile.Edit> edits;
+    java.util.List<RoleRightsFile.Template> templates;
     java.util.Map<String, Boolean> flags;
   }
 
@@ -1149,7 +1150,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
         RoleRightsPayload payload = new Gson().fromJson(
           p.req(p.payloadJson, "payloadJson"), RoleRightsPayload.class);
         java.nio.file.Path roleXml = p.reqPath(p.objectXml, "objectXml");
-        RoleRightsFile.applyEdits(roleXml, payload.edits, payload.flags);
+        RoleRightsFile.applyEdits(roleXml, payload.edits, payload.flags, payload.templates);
         return "OK";
       }
       case "cf-object-rights-set":

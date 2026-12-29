@@ -65,8 +65,12 @@ public final class EdtSubsystemCommandInterface {
    * @throws IOException если файл не читается
    */
   public static SubsystemCommandInterfaceFile.Dto read(Path subsystemMdo) throws IOException {
+    return readFile(interfacePath(subsystemMdo));
+  }
+
+  /** Читает интерфейс раздела, включая главное окно конфигурации. */
+  public static SubsystemCommandInterfaceFile.Dto readFile(Path file) throws IOException {
     SubsystemCommandInterfaceFile.Dto dto = new SubsystemCommandInterfaceFile.Dto();
-    Path file = interfacePath(subsystemMdo);
     if (!Files.isRegularFile(file)) {
       return dto;
     }

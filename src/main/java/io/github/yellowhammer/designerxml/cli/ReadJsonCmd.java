@@ -522,8 +522,14 @@ final class ReadJsonCmd implements Callable<Integer> {
         // Стандартные команды состава видны и без файла настроек, как в конфигураторе
         boolean configuration = subsystemXml.endsWith(CfLayout.CONFIGURATION_XML)
             || subsystemXml.endsWith(EdtLayout.CONFIGURATION_MDO);
-        model.put("contentCommands", configuration ? java.util.List.of()
-            : SubsystemCommandInterfaceFile.contentCommands(subsystemXml, readObject(subsystemXml, p).contentRefs));
+        java.util.List<String> commands = configuration ? java.util.List.of()
+            : SubsystemCommandInterfaceFile.contentCommands(subsystemXml, readObject(subsystemXml, p).contentRefs);
+        model.put("contentCommands", commands);
+        var defaults = SubsystemCommandInterfaceFile.commandDefaults(subsystemXml, commands);
+        model.put("commandDefaults", defaults);
+        if (p.roles != null) {
+          model.put("allowedCommands", SubsystemCommandInterfaceFile.allowedCommands(subsystemXml, defaults, p.roles));
+        }
         return gson.toJson(model);
       }
       case "cf-object-composition-get": {

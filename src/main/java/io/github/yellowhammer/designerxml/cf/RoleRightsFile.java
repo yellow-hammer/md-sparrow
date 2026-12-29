@@ -81,12 +81,17 @@ public final class RoleRightsFile {
     public List<RightEntry> rights = new ArrayList<>();
   }
 
+  /** Шаблон ограничения доступа. Имя может включать список параметров. */
+  public record Template(String name, String condition) {
+  }
+
   /** Содержимое файла прав. */
   public static final class Dto {
     public boolean setForNewObjects;
     public boolean setForAttributesByDefault;
     public boolean independentRightsOfChildObjects;
     public List<ObjectRights> objects = new ArrayList<>();
+    public List<Template> templates = List.of();
   }
 
   /** Правка: объект, право, выдать или снять. */
@@ -120,6 +125,7 @@ public final class RoleRightsFile {
       return out;
     }
     RightsText source = new RightsText(Files.readString(file, StandardCharsets.UTF_8));
+    out.templates = source.templates();
     out.setForNewObjects = source.flag("setForNewObjects");
     out.setForAttributesByDefault = source.flag("setForAttributesByDefault");
     out.independentRightsOfChildObjects = source.flag("independentRightsOfChildObjects");
@@ -221,10 +227,20 @@ public final class RoleRightsFile {
    * @param flags новые значения флагов в шапке
    */
   public static void applyEdits(Path roleXml, List<Edit> edits, Map<String, Boolean> flags) throws IOException {
-    if ((edits == null || edits.isEmpty()) && (flags == null || flags.isEmpty())) {
+    applyEdits(roleXml, edits, flags, null);
+  }
+
+  /** Без списка шаблонов меняются только права и флаги. */
+  public static void applyEdits(Path roleXml, List<Edit> edits, Map<String, Boolean> flags,
+      List<Template> templates) throws IOException {
+    if (templates == null && (edits == null || edits.isEmpty()) && (flags == null || flags.isEmpty())) {
       return;
     }
-    SupportRules.ensureEditable(roleXml);
+    if (EdtLayout.isObjectFile(roleXml)) {
+      io.github.yellowhammer.edt.EdtSupportRules.ensureEditable(roleXml);
+    } else {
+      SupportRules.ensureEditable(roleXml);
+    }
     Path file = rightsPath(roleXml);
     if (!Files.isRegularFile(file)) {
       throw new IllegalArgumentException("У роли нет файла прав: " + file);
@@ -269,6 +285,9 @@ public final class RoleRightsFile {
         }
       }
       editObject(source, object, entry.getValue(), flags, configuration != null);
+    }
+    if (templates != null) {
+      source.setTemplates(templates);
     }
     Files.writeString(file, source.updated(), StandardCharsets.UTF_8);
   }

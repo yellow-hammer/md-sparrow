@@ -25,11 +25,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
+import io.github.yellowhammer.edt.EdtModel;
+import io.github.yellowhammer.edt.EdtObjectProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 class SubsystemCommandInterfaceFileTest {
 
@@ -49,6 +52,35 @@ class SubsystemCommandInterfaceFileTest {
       "DataProcessor._ДемоПечатнаяФорма.StandardCommand.Open",
       "InformationRegister.ПользовательскиеМакетыПечати.StandardCommand.OpenList",
       "CommonCommand.МакетыФайловВыгрузки");
+  }
+
+  @Test
+  void groupsAndCreationMatchDesignerInBothFormats() throws Exception {
+    Path source = Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Subsystems/_ДемоАнкетирование.xml");
+    Path edt = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src",
+      "Subsystems", "_ДемоАнкетирование", "_ДемоАнкетирование.mdo");
+    for (Path file : List.of(source, edt)) {
+      var refs = file.equals(source) ? MdObjectPropertiesEdit.readDto(file, SchemaVersion.V2_20).contentRefs
+        : EdtObjectProperties.readDto(file, EdtModel.bundled()).contentRefs;
+      var commands = SubsystemCommandInterfaceFile.commandDefaults(file,
+        SubsystemCommandInterfaceFile.contentCommands(file, refs));
+      assertThat(SubsystemCommandInterfaceFile.allowedCommands(file, commands, List.of())).hasSize(18);
+      assertThat(SubsystemCommandInterfaceFile.allowedCommands(file, commands, List.of("Role.ПолныеПрава")))
+        .hasSize(16).noneMatch(command -> command.startsWith("Enum."));
+      assertThat(SubsystemCommandInterfaceFile.allowedCommands(file, commands, List.of("Role.Подсистема_ДемоАнкетирование")))
+        .doesNotContain("Document.Анкета.StandardCommand.Create");
+      assertThat(commands).hasSize(18).anyMatch(c -> "Document.НазначениеОпросов.StandardCommand.Create".equals(c.command())
+        && "Проведение опроса".equals(c.presentation()));
+      assertThat(commands).filteredOn(c -> "ActionsPanelCreate".equals(c.group())).hasSize(9)
+        .allMatch(c -> !c.common()).extracting(c -> c.command())
+        .contains("Document.Анкета.StandardCommand.Create",
+          "Catalog.ВопросыШаблонаАнкеты.StandardCommand.CreateFolder",
+          "Catalog.ШаблоныАнкет.StandardCommand.CreateFolder",
+          "ChartOfCharacteristicTypes.ВопросыДляАнкетирования.StandardCommand.CreateFolder")
+        .doesNotContain("Catalog.ВариантыОтветовАнкет.StandardCommand.CreateFolder");
+      assertThat(commands).anyMatch(c -> "CommonCommand._ДемоПанельОтчетовАнкетирование".equals(c.command())
+        && c.common() && "NavigationPanelOrdinary".equals(c.group()));
+    }
   }
 
   @Test
