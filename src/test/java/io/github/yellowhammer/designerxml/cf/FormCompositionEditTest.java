@@ -71,6 +71,29 @@ class FormCompositionEditTest {
   }
 
   @Test
+  void changesOnlyCommandPictureAndRejectsBrokenReferences() throws Exception {
+    String command = "ДобавитьКомментарий";
+    String source = "CommonPicture.СообщениеВТехПоддержку";
+    FormCompositionEdit.setCommand(form, V, command, "{\"picture\":\"StdPicture.Write\"}");
+    assertThat(text()).isEqualTo(original.replace(source, "StdPicture.Write"));
+    FormCompositionEdit.setCommand(form, V, command, "{\"picture\":\"" + source + "\"}");
+    assertThat(text()).isEqualTo(original);
+    assertThatThrownBy(() -> FormCompositionEdit.setCommand(form, V, command, "{\"picture\":\"CommonPicture../test\"}"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(text()).isEqualTo(original);
+    FormCompositionEdit.setCommand(form, V, command, "{\"picture\":\"\"}");
+    assertThat(content().commands).filteredOn(c -> command.equals(c.name)).singleElement().satisfies(c -> {
+      assertThat(c.picture).isNull();
+      assertThat(c.action).isEqualTo(command);
+    });
+    FormCompositionEdit.setCommand(form, V, command, "{\"picture\":\"" + source + "\"}");
+    assertThat(content().commands).filteredOn(c -> command.equals(c.name)).singleElement().satisfies(c -> {
+      assertThat(c.picture.pictureReference()).isEqualTo(source);
+      assertThat(c.action).isEqualTo(command);
+    });
+  }
+
+  @Test
   void switchesMainAttributeAndUpdatesSavedData() throws Exception {
     String previous = FormContentRead.read(form, V).attributes.stream().filter(a -> a.main).map(a -> a.name)
       .findFirst().orElse(null);

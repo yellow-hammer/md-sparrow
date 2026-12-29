@@ -198,6 +198,11 @@ public final class FormCommandInterface {
       List<Region> rows = EdtObjectRegions.nested(xml, section, tags.record);
       Region row = rows.get(selected.position);
       return switch (request.action) {
+        case "edit" -> {
+          requireParameter(form, edt, request.parameter);
+          yield changePlacement(xml, tags, prefix, request, selected, items, row);
+        }
+        case "resetVisibility" -> resetVisibility(xml, tags, prefix, row, selected);
         case "remove" -> List.of(removePlacement(xml, tags, root, section, row));
         case "visibility" -> selected.visible != null && selected.visible.equals(request.visible)
             ? List.of() : List.of(visibility(xml, tags, prefix, row, request.visible));
@@ -237,8 +242,7 @@ public final class FormCommandInterface {
     return item;
   }
 
-  private static Patch add(String xml, Tags tags, String prefix, Edit request, Region root, Region section,
-      List<Item> items) throws XMLStreamException {
+  private static BigDecimal placementIndex(Edit request, List<Item> items) {
     String group = request.group;
     if (request.command == null || !COMMAND.matcher(request.command).matches()) {
       throw new IllegalArgumentException("Нужна ссылка на общую команду или команду объекта конфигурации.");
@@ -252,17 +256,78 @@ public final class FormCommandInterface {
         && item.group.equals(group) && item.parameter.equals(parameter))) {
       throw new IllegalArgumentException("Эта команда уже есть в выбранной группе.");
     }
-    BigDecimal index = items.stream().filter(item -> item.group.equals(group)).map(Item::index).max(Comparator.naturalOrder())
+    return items.stream().filter(item -> item.group.equals(group)).map(Item::index).max(Comparator.naturalOrder())
         .map(value -> value.add(BigDecimal.ONE)).orElse(BigDecimal.ZERO);
+  }
+
+  private static String parameterXml(String xml, Tags tags, String prefix, String parameter) {
+    return tags == EDT
+        ? block(edtParameterTag(xml, tags.path), tags.path, scalar("", "segments", parameter),
+            tags.unit, XmlGranularPatch.fileEol(xml))
+        : scalar(prefix, tags.path, parameter);
+  }
+
+  private static List<Patch> changePlacement(String xml, Tags tags, String prefix, Edit request,
+      Item item, List<Item> items, Region row) throws XMLStreamException {
+    if (!"Added".equals(item.kind)) {
+      throw new IllegalArgumentException("Менять размещение можно только у добавленных команд.");
+    }
+    BigDecimal index = placementIndex(request, items.stream().filter(other -> other != item).toList());
+    List<Patch> edits = new ArrayList<>();
+    Region group = EdtObjectRegions.childRegion(xml, row, tags.group);
+    if (!group.found()) {
+      throw new IllegalArgumentException("У команды нет группы размещения.");
+    }
+    String eol = XmlGranularPatch.fileEol(xml);
+    String parameter = request.parameter == null ? "" : request.parameter;
+    if (!item.parameter.equals(parameter)) {
+      Region path = EdtObjectRegions.childRegion(xml, row, tags.path);
+      if (parameter.isEmpty()) {
+        edits.add(remove(xml, path));
+      } else if (path.found()) {
+        Region value = tags == EDT ? EdtObjectRegions.childRegion(xml, path, "segments") : path;
+        if (!value.found() || (tags == EDT && EdtObjectRegions.nested(xml, path, "segments").size() != 1)) {
+          throw new IllegalArgumentException("Не удалось изменить составной параметр команды.");
+        }
+        edits.add(replaceScalar(xml, value, parameter));
+      } else {
+        edits.add(insertBefore(xml, group.start(), parameterXml(xml, tags, prefix, parameter), tags.unit, eol));
+      }
+    }
+    if (!item.group.equals(request.group)) {
+      edits.add(replaceScalar(xml, group, request.group));
+      if (item.index.compareTo(index) != 0) {
+        edits.add(indexPatch(xml, tags, prefix, row, index));
+      }
+    }
+    return edits;
+  }
+
+  private static List<Patch> resetVisibility(String xml, Tags tags, String prefix, Region row, Item item)
+      throws XMLStreamException {
+    Region wrapper = EdtObjectRegions.childRegion(xml, row, tags.visibility);
+    if (!wrapper.found()) {
+      return List.of();
+    }
+    Region current = EdtObjectRegions.childRegion(xml, wrapper, tags.common);
+    if (EdtObjectRegions.children(xml, wrapper).size() > (current.found() ? 1 : 0) || containsComment(xml, wrapper)) {
+      // При наличии ролей нельзя удалять весь блок. В EDT отсутствие common означает «Нет».
+      return List.of(visibility(xml, tags, prefix, row, Boolean.TRUE.equals(item.defaultVisible)));
+    }
+    return List.of(remove(xml, wrapper));
+  }
+
+  private static Patch add(String xml, Tags tags, String prefix, Edit request, Region root, Region section,
+      List<Item> items) throws XMLStreamException {
+    String group = request.group;
+    String parameter = request.parameter == null ? "" : request.parameter;
+    BigDecimal index = placementIndex(request, items);
     String eol = XmlGranularPatch.fileEol(xml);
     String unit = tags.unit;
     List<String> fields = new ArrayList<>(List.of(scalar(prefix, tags.command, request.command),
         scalar(prefix, tags.type, "Added")));
     if (!parameter.isEmpty()) {
-      fields.add(tags == EDT
-          ? block(edtParameterTag(xml, tags.path),
-              tags.path, scalar("", "segments", parameter), unit, eol)
-          : scalar(prefix, tags.path, parameter));
+      fields.add(parameterXml(xml, tags, prefix, parameter));
     }
     fields.add(scalar(prefix, tags.group, group));
     if (tags == EDT || index.signum() != 0) {
@@ -387,22 +452,26 @@ public final class FormCommandInterface {
         continue;
       }
       Region row = rows.get(item.position);
-      Region current = EdtObjectRegions.childRegion(xml, row, tags.index);
-      if (current.found()) {
-        out.add(replaceScalar(xml, current, value.toPlainString()));
-      } else {
-        Region following = tags == DESIGNER ? EdtObjectRegions.childRegion(xml, row, tags.defaultVisibility)
-            : EdtObjectRegions.MISSING;
-        if (!following.found()) {
-          following = EdtObjectRegions.childRegion(xml, row, tags.visibility);
-        }
-        String scalar = scalar(prefix, tags.index, value.toPlainString());
-        String eol = XmlGranularPatch.fileEol(xml);
-        out.add(following.found() ? insertBefore(xml, following.start(), scalar, tags.unit, eol)
-            : append(xml, row, scalar, tags.unit, eol));
-      }
+      out.add(indexPatch(xml, tags, prefix, row, value));
     }
     return out;
+  }
+
+  private static Patch indexPatch(String xml, Tags tags, String prefix, Region row, BigDecimal value)
+      throws XMLStreamException {
+    Region current = EdtObjectRegions.childRegion(xml, row, tags.index);
+    if (current.found()) {
+      return replaceScalar(xml, current, value.toPlainString());
+    }
+    Region following = tags == DESIGNER ? EdtObjectRegions.childRegion(xml, row, tags.defaultVisibility)
+        : EdtObjectRegions.MISSING;
+    if (!following.found()) {
+      following = EdtObjectRegions.childRegion(xml, row, tags.visibility);
+    }
+    String scalar = scalar(prefix, tags.index, value.toPlainString());
+    String eol = XmlGranularPatch.fileEol(xml);
+    return following.found() ? insertBefore(xml, following.start(), scalar, tags.unit, eol)
+        : append(xml, row, scalar, tags.unit, eol);
   }
 
   private static Patch replaceScalar(String xml, Region node, String text) {
@@ -475,6 +544,12 @@ public final class FormCommandInterface {
       case "add" -> rows.stream().anyMatch(item -> item.command.equals(edit.command) && item.group.equals(edit.group)
           && item.parameter.equals(edit.parameter == null ? "" : edit.parameter)
           && "Added".equals(item.kind) && Boolean.TRUE.equals(item.visible));
+      case "edit" -> selected(rows, edit).group.equals(edit.group)
+          && selected(rows, edit).parameter.equals(edit.parameter == null ? "" : edit.parameter);
+      case "resetVisibility" -> {
+        Item item = selected(rows, edit);
+        yield item.visible == null || item.visible.equals(Boolean.TRUE.equals(item.defaultVisible));
+      }
       case "visibility" -> edit.visible.equals(selected(rows, edit).visible);
       default -> true;
     };

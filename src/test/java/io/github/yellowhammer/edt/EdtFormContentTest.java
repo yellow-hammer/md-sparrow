@@ -39,6 +39,7 @@ import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary.FormItemPropertyDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary;
 import io.github.yellowhammer.designerxml.cf.FormContentRead;
+import io.github.yellowhammer.designerxml.cf.FormFillChecking;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
 
 /**
@@ -62,6 +63,75 @@ class EdtFormContentTest {
     designerCf = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf");
     assertThat(edtSource).exists();
     assertThat(designerCf).exists();
+  }
+
+  @Test
+  void commandAvailabilityUsesAbsentEdtFlags() throws Exception {
+    var exchange = EdtFormContent.read(edtSource.resolve(
+      "ExchangePlans/_ДемоАвтономнаяРабота/Forms/ФормаУзла/Form.form"), model);
+    assertThat(exchange.properties.get("Customizable")).isEqualTo("false");
+    for (String form : List.of("Tasks/ЗадачаИсполнителя/Forms/ФормаСписка/",
+        "Catalogs/_ДемоБанковскиеСчета/Forms/ФормаВыбора/")) {
+      var edt = EdtFormContent.read(edtSource.resolve(form + "Form.form"), model);
+      assertThat(edt.properties.get("Customizable")).isEqualTo("true");
+      Map<String, FormItemDto> items = new java.util.HashMap<>();
+      collect(edt.items, items);
+      assertThat(items.get("Список").properties.get("ChangeRowSet")).isEqualTo(form.startsWith("Tasks") ? "false" : "true");
+    }
+  }
+
+  @Test
+  void tableCommandsAreIndependentOfRoot() throws Exception {
+    String form = "InformationRegisters/ОбработчикиОбновления/Forms/ФормаВыбора/";
+    var designer = FormContentRead.read(designerCf.resolve(form + "Ext/Form.xml"), SchemaVersion.V2_20);
+    var edt = EdtFormContent.read(edtSource.resolve(form + "Form.form"), model);
+    for (var content : List.of(designer, edt)) {
+      Map<String, FormItemDto> items = new java.util.HashMap<>();
+      collect(content.items, items);
+      assertThat(items.get("СписокОбработчиков").excludedCommands)
+        .containsExactly("Add", "Change", "Copy", "Delete", "MoveDown", "MoveUp");
+      assertThat(content.excludedCommands).doesNotContain("Add", "MoveDown");
+    }
+  }
+
+  @Test
+  void excludedCommandsMatchDesigner() throws Exception {
+    for (String form : List.of("Catalogs/_ДемоБанковскиеСчета/Forms/ФормаВыбора/",
+        "Reports/АнализОпроса/Forms/ФормаОтчета/", "Tasks/ЗадачаИсполнителя/Forms/ФормаЗадачи/")) {
+      var designer = FormContentRead.read(designerCf.resolve(form + "Ext/Form.xml"), SchemaVersion.V2_20);
+      var edt = EdtFormContent.read(edtSource.resolve(form + "Form.form"), model);
+      assertThat(edt.excludedCommands).as(form).isNotEmpty().containsExactlyElementsOf(designer.excludedCommands);
+    }
+  }
+
+  @Test
+  void commonColumnVisibilityIsIndependentOfVisible() throws Exception {
+    String form = "Catalogs/_ДемоМестаХранения/Forms/ФормаСписка/";
+    var designer = FormContentRead.read(designerCf.resolve(form + "Ext/Form.xml"), SchemaVersion.V2_20);
+    var edt = EdtFormContent.read(edtSource.resolve(form + "Form.form"), model);
+    for (FormContentDto content : List.of(designer, edt)) {
+      Map<String, FormItemDto> items = new java.util.HashMap<>();
+      collect(content.items, items);
+      assertThat(items.get("СписокМОЛ").userVisible).isFalse();
+      assertThat(items.get("СписокМОЛ").visible).isNotEqualTo(false);
+      assertThat(items.get("СписокНаименование").userVisible).isNotEqualTo(false);
+    }
+  }
+
+  @Test
+  void currentRowUrlPermissionMatchesDesignerEvenWhenEdtOmitsTheFlag() throws Exception {
+    for (String catalog : List.of("ИнформационныеСсылкиДляФорм", "_ДемоМестаХранения")) {
+      String form = "Catalogs/" + catalog + "/Forms/ФормаСписка/";
+      var designer = FormContentRead.read(designerCf.resolve(form + "Ext/Form.xml"), SchemaVersion.V2_20);
+      var edt = EdtFormContent.read(edtSource.resolve(form + "Form.form"), model);
+      Map<String, FormItemDto> expected = new java.util.HashMap<>();
+      Map<String, FormItemDto> actual = new java.util.HashMap<>();
+      collect(designer.items, expected);
+      collect(edt.items, actual);
+      String key = "AllowGettingCurrentRowURL";
+      assertThat(actual.get("Список").properties).as(catalog)
+          .containsEntry(key, expected.get("Список").properties.get(key));
+    }
   }
 
   @Test
@@ -92,6 +162,20 @@ class EdtFormContentTest {
       names.addAll(names(item.items));
     }
     return names;
+  }
+
+  @Test
+  void картинкиКомандДоступныКнопкамВОбоихФорматах() throws Exception {
+    var edt = EdtFormContent.read(edtSource.resolve("CommonForms/ФормаОтчета/Form.form"), model);
+    var cf = FormContentRead.read(designerCf.resolve("CommonForms/ФормаОтчета/Ext/Form.xml"), SchemaVersion.V2_20);
+    for (var content : List.of(cf, edt)) {
+      var mail = content.commands.stream().filter(c -> "ОтправитьПоПочте".equals(c.name)).findFirst().orElseThrow();
+      assertThat(mail.picture.variant()).isEqualTo("common");
+      assertThat(mail.picture.reference()).isEqualTo("ЭлектронноеПисьмо");
+      var settings = content.commands.stream().filter(c -> "ВсеНастройки".equals(c.name)).findFirst().orElseThrow();
+      assertThat(settings.picture.variant()).isEqualTo("standard");
+      assertThat(settings.picture.reference()).isEqualTo("ReportSettings");
+    }
   }
 
   @Test
@@ -243,6 +327,17 @@ class EdtFormContentTest {
   }
 
   @Test
+  void проверкаЗаполненияУчитываетОбъектИРеквизитыСамойФормы() throws Exception {
+    var form = EdtFormContent.read(edtSource.resolve("Catalogs/Валюты/Forms/ФормаЭлемента/Form.form"), model);
+    var paths = FormFillChecking.requiredPaths(form, edtSource.resolve("Configuration/Configuration.mdo"), null);
+    assertThat(paths).contains("Объект.Code", "Объект.Description", "Объект.НаименованиеПолное")
+        .doesNotContain("Объект.Наценка");
+    var common = EdtFormContent.read(edtSource.resolve(
+        "CommonForms/ДобавлениеЭлектроннойПодписиИзФайла/Form.form"), model);
+    assertThat(FormFillChecking.requiredPaths(common, null, null)).contains("Подписи");
+  }
+
+  @Test
   void всеФормыБиблиотекиЧитаютсяЦеликом() throws Exception {
     List<Path> forms;
     try (Stream<Path> files = Files.walk(edtSource)) {
@@ -252,16 +347,26 @@ class EdtFormContentTest {
 
     List<String> broken = new ArrayList<>();
     int items = 0;
+    int checked = 0;
     for (Path form : forms) {
       FormContentDto dto = EdtFormContent.read(form, model);
       if (dto.items.isEmpty() && dto.attributes.isEmpty()) {
         broken.add(form.toString());
       }
       items += names(dto.items).size();
+      Path xml = designerCf.resolve(edtSource.relativize(form.getParent())).resolve("Ext/Form.xml");
+      var designer = FormContentRead.read(xml, SchemaVersion.V2_20);
+      var paths = FormFillChecking.requiredPaths(dto, edtSource.resolve("Configuration/Configuration.mdo"), null);
+      assertThat(paths).as("проверка заполнения %s", form).containsExactlyInAnyOrderElementsOf(
+          FormFillChecking.requiredPaths(designer, designerCf.resolve("Configuration.xml"), SchemaVersion.V2_20));
+      if (!paths.isEmpty()) {
+        checked++;
+      }
     }
 
     assertThat(broken).as("формы без содержимого").isEmpty();
     assertThat(items).isGreaterThan(1000);
+    assertThat(checked).as("формы с проверкой заполнения реквизитов").isPositive();
   }
 
   @Test

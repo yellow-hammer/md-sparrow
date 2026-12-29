@@ -21,6 +21,7 @@
  */
 package io.github.yellowhammer.edt;
 
+import io.github.yellowhammer.designerxml.cf.FormGlobalCommands;
 import io.github.yellowhammer.designerxml.cf.LocalString;
 
 import java.io.IOException;
@@ -293,6 +294,22 @@ public final class EdtObjectProperties {
             : EdtPropertyValues.text(node, eClass, name));
       }
     }
+  }
+
+  /**
+   * @param node общая команда или команда объекта
+   * @param name полное имя команды для привязки кнопки
+   * @param model метамодель проекта
+   * @return представление команды и типы её параметра
+   */
+  public static FormGlobalCommands.Command formCommand(EdtNode node, String name, EdtModel model) {
+    var type = EdtTypeDescription.read(node, "commandParameterType", model);
+    return new FormGlobalCommands.Command(name, synonym(node), type, node.property("group"));
+  }
+
+  /** Представление объекта для команд, создаваемых платформой. */
+  public static String synonym(EdtNode node) {
+    return EdtPropertyValues.localized(node, "synonym");
   }
 
   /** Подчинённые узлы одного вида: реквизиты, измерения, команды. */

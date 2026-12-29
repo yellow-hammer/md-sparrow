@@ -65,6 +65,16 @@ class EdtFormItemPropertiesTest {
   }
 
   @Test
+  void уАвтоматическойПанелиРазныеУмолчанияАвтозаполнения() {
+    for (var dictionary : List.of(designer, edt)) {
+      var fill = dictionary.get("AutoCommandBar").stream().filter(p -> "Autofill".equals(p.name))
+          .findFirst().orElseThrow();
+      assertThat(fill.kind).isEqualTo("boolean");
+      assertThat(fill.defaultValue).isEqualTo(dictionary == edt ? "false" : "true");
+    }
+  }
+
+  @Test
   void свойстваПоляВЗаписиКонфигуратора() {
     List<String> fromEdt = edt.get("InputField").stream().map(property -> property.name).toList();
     List<String> fromDesigner = designer.get("InputField").stream().map(property -> property.name).toList();
@@ -73,6 +83,19 @@ class EdtFormItemPropertiesTest {
     assertThat(fromEdt).contains("name", "id", "Title", "Visible", "Enabled", "ReadOnly", "DataPath");
     assertThat(fromDesigner).containsAll(fromEdt);
     assertThat(fromEdt).hasSizeGreaterThan(100);
+  }
+
+  @Test
+  void автоотметкаПоляИТаблицыОтличаетНетОтАвто() {
+    for (String kind : List.of("InputField", "Table")) {
+      for (var dictionary : List.of(designer, edt)) {
+        var mark = dictionary.get(kind).stream().filter(p -> "AutoMarkIncomplete".equals(p.name))
+            .findFirst().orElseThrow();
+        assertThat(mark.kind).as(kind).isEqualTo("enum");
+        assertThat(mark.values).containsExactlyInAnyOrder("true", "false", "auto");
+        assertThat(mark.defaultValue).isEqualTo("auto");
+      }
+    }
   }
 
   @Test

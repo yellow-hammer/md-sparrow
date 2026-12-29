@@ -96,8 +96,10 @@ class StandardCommandLabelsTest {
   /** Подписи у команды таблицы свои: одноимённая команда формы подписана иначе. */
   @Test
   void командаТаблицыПодписанаНеКакКомандаФормы() {
-    assertThat(StandardCommandLabels.ofTable().get("Find"))
-      .isNotEqualTo(StandardCommandLabels.ofForm().get("Find"));
+    assertThat(StandardCommandLabels.ofTable()).containsKey("EndEdit");
+    assertThat(StandardCommandLabels.ofForm()).containsKey("EndEdit");
+    assertThat(StandardCommandLabels.ofTable().get("EndEdit"))
+      .isNotEqualTo(StandardCommandLabels.ofForm().get("EndEdit"));
   }
 
   /** Имя команды в словаре стоит без приставки: её ставит вызывающая сторона. */
@@ -239,15 +241,17 @@ class StandardCommandLabelsTest {
         || "DynamicList".equals(kind));
   }
 
-  /** Задача и бизнес-процесс: набор снят по донору, у которого своих команд у объекта нет. */
+  /** Автозаполнение не должно добавлять команды, недоступные для этого вида формы. */
   @Test
   void панелиЗадачиИБизнесПроцессаСняты() {
     assertThat(StandardCommandLabels.ofAutoCommandBar().get("TaskObject"))
       .extracting(button -> button.command)
-      .containsExactly("Write", null);
+      .contains("ExecuteAndClose", "Write", "Execute", "Activate")
+      .doesNotContain("WriteAndClose");
     assertThat(StandardCommandLabels.ofAutoCommandBar().get("BusinessProcessObject"))
       .extracting(button -> button.command)
-      .containsExactly("StartAndClose", "WriteAndClose");
+      .contains("StartAndClose", "Write", "Start")
+      .doesNotContain("WriteAndClose");
   }
 
   /** У формы списка платформа кладёт слева один значок, а справку держит справа. */

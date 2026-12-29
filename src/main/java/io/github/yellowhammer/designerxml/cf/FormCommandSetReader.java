@@ -33,11 +33,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Состав команд формы: {@code CommandSet/ExcludedCommand} у корня {@code Form}.
+ * Состав команд формы, таблиц и полей табличного документа.
  *
  * <p>Читается потоком, а не моделью: схема объявляет {@code ExcludedCommand} одиночным узлом, а
  * конфигуратор пишет его столько раз, сколько команд исключено, и разбор моделью оставил бы одну
- * последнюю. Такой же узел есть у поля и у таблицы, поэтому берём только прямого потомка корня.
+ * последнюю. Каждую секцию относим только к её непосредственному владельцу.
  */
 final class FormCommandSetReader {
 
@@ -49,10 +49,11 @@ final class FormCommandSetReader {
 
   /**
    * @param utf8Xml байты {@code Ext/Form.xml}
-   * @return имена исключённых команд в порядке файла
+   * @param form форма с уже прочитанными элементами
    */
-  static List<String> excludedCommands(byte[] utf8Xml) {
-    List<String> out = new ArrayList<>();
+  static void read(byte[] utf8Xml, FormContentDto form) {
+    var elements = new java.util.HashMap<String, FormItemDto>();
+    collect(form.items, elements);
     XMLInputFactory factory = new WstxInputFactory();
     factory.setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, Boolean.TRUE);
     try {
@@ -60,14 +61,22 @@ final class FormCommandSetReader {
       try {
         // Глубина: 1 - корень формы, 2 - его прямые потомки. Состав команд поля и таблицы лежит глубже.
         int depth = 0;
+        var owners = new java.util.HashMap<Integer, FormItemDto>();
         while (reader.hasNext()) {
           int event = reader.next();
           if (event == XMLStreamConstants.END_ELEMENT) {
+            owners.remove(depth);
             depth -= 1;
           } else if (event == XMLStreamConstants.START_ELEMENT) {
             depth += 1;
-            if (depth == 2 && COMMAND_SET.equals(reader.getLocalName())) {
-              readCommandSet(reader, out);
+            if (hasCommandSet(reader.getLocalName())) {
+              var item = elements.get(reader.getAttributeValue(null, "name"));
+              if (item != null) {
+                owners.put(depth, item);
+              }
+            }
+            if (COMMAND_SET.equals(reader.getLocalName()) && (depth == 2 || owners.containsKey(depth - 1))) {
+              readCommandSet(reader, depth == 2 ? form.excludedCommands : owners.get(depth - 1).excludedCommands);
               depth -= 1;
             }
           }
@@ -76,9 +85,21 @@ final class FormCommandSetReader {
         reader.close();
       }
     } catch (XMLStreamException e) {
-      return out;
+      throw new IllegalArgumentException("Не удалось прочитать состав команд формы.", e);
     }
-    return out;
+  }
+
+  private static boolean hasCommandSet(String type) {
+    return "Table".equals(type) || "SpreadSheetDocumentField".equals(type);
+  }
+
+  private static void collect(List<FormItemDto> items, java.util.Map<String, FormItemDto> elements) {
+    for (FormItemDto item : items) {
+      if (hasCommandSet(item.type) && item.name != null) {
+        elements.put(item.name, item);
+      }
+      collect(item.items, elements);
+    }
   }
 
   /** Читает содержимое {@code CommandSet} до его закрывающего тега. */

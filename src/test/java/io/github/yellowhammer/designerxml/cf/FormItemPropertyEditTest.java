@@ -22,6 +22,12 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.edt.EdtFormContent;
+import io.github.yellowhammer.edt.EdtFormItemPropertyEdit;
+import io.github.yellowhammer.edt.EdtFormItemStructureEdit;
+import io.github.yellowhammer.edt.EdtModel;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -65,6 +71,129 @@ class FormItemPropertyEditTest {
     FormItemPropertyChangeDto change = change("1012", name, null);
     change.structuredValue = value;
     return change;
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void createByParameterBindsEachButtonIndependently(boolean edt) throws Exception {
+    Path journals = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "DocumentJournals");
+    String journal = "_ДемоЖурналВсехДокументов";
+    var documents = MdObjectPropertiesEdit.readDto(journals.resolve(journal + ".xml"), VERSION)
+        .documentJournal.registeredDocuments.stream().map(ref -> ref.substring("Document.".length())).toList();
+    Path source = edt ? Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "DocumentJournals",
+        journal, "Forms", "ФормаСписка", "Form.form") : journals.resolve(journal).resolve("Forms/ФормаСписка/Ext/Form.xml");
+    Path file = Files.copy(source, tempDir.resolve(source.getFileName()));
+    EdtModel model = edt ? EdtModel.bundled() : null;
+    String definition = """
+        {"type":"Button","name":"%s","commandName":"Form.Item.Список.StandardCommand.CreateByParameter"}
+        """;
+    String first = "СписокСоздатьПоПараметру";
+    String second = first + "1";
+    for (String name : List.of(first, second)) {
+      if (edt) {
+        EdtFormItemStructureEdit.add(file, model, "5", null, definition.formatted(name));
+      } else {
+        FormItemStructureEdit.add(file, VERSION, "5", null, definition.formatted(name));
+      }
+    }
+    class Buttons {
+      FormItemDto button(String name) throws Exception {
+        return item(edt ? EdtFormContent.read(file, model) : FormContentRead.read(file, VERSION), name);
+      }
+
+      String parameter(String name) throws Exception {
+        return button(name).nestedProperties.get("Parameter").getFirst().value();
+      }
+
+      FormItemPropertyChangeDto bind(String name, String document) throws Exception {
+        var button = button(name);
+        var edit = change(button.id, "Parameter", null);
+        edit.nestedValue = new FormNestedProperty.Change(button.nestedProperties.get("Parameter"), List.of(document));
+        return edit;
+      }
+
+      void save(FormItemPropertyChangeDto... edits) throws Exception {
+        if (edt) {
+          EdtFormItemPropertyEdit.apply(file, model, List.of(edits));
+        } else {
+          FormItemPropertyEdit.apply(file, VERSION, List.of(edits));
+        }
+      }
+    }
+    Buttons buttons = new Buttons();
+    assertThat(buttons.parameter(first)).isEmpty();
+    var initial = buttons.bind(first, documents.getFirst());
+    buttons.save(initial, buttons.bind(second, documents.getLast()));
+    assertThat(buttons.parameter(first)).isEqualTo(documents.getFirst());
+    assertThat(buttons.parameter(second)).isEqualTo(documents.getLast());
+    var saved = Files.readString(file);
+    assertThatThrownBy(() -> buttons.save(initial)).isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> buttons.save(buttons.bind(first, documents.getFirst() + ".Ссылка")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(saved);
+    buttons.save(buttons.bind(first, documents.get(1)), buttons.bind(second, ""));
+    assertThat(buttons.parameter(first)).isEqualTo(documents.get(1));
+    assertThat(buttons.parameter(second)).isEmpty();
+    assertThat(buttons.button(first).properties.get("CommandName"))
+        .isEqualTo(buttons.button(second).properties.get("CommandName"));
+  }
+
+  @Test
+  void restoresHiddenFormCommandsAndChecksTheOriginalSet() throws Exception {
+    Path file = tempDir.resolve("Form.xml");
+    Files.copy(Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", "Tasks", "ЗадачаИсполнителя",
+        "Forms", "ФормаЗадачи", "Ext", "Form.xml"), file);
+    var commands = FormContentRead.read(file, VERSION).excludedCommands;
+    assertThat(commands).contains("Execute", "Activate", "Delete");
+    var request = change(null, "CommandSet", null);
+    request.commandSet = new FormCommandSelection(commands, List.of("Activate"));
+    FormItemPropertyEdit.apply(file, VERSION, List.of(request));
+    assertThat(FormContentRead.read(file, VERSION).excludedCommands).containsExactly("Activate");
+    var saved = Files.readString(file);
+    assertThatThrownBy(() -> FormItemPropertyEdit.apply(file, VERSION, List.of(request)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(saved);
+    request.commandSet = new FormCommandSelection(List.of("Activate"), List.of());
+    FormItemPropertyEdit.apply(file, VERSION, List.of(request));
+    assertThat(FormContentRead.read(file, VERSION).excludedCommands).isEmpty();
+    request.commandSet = new FormCommandSelection(List.of(), commands);
+    FormItemPropertyEdit.apply(file, VERSION, List.of(request));
+    assertThat(FormContentRead.read(file, VERSION).excludedCommands).isEqualTo(commands);
+  }
+
+  @Test
+  void changesOnlyPresentationOfChoiceAndRejectsAnOutdatedRow() throws Exception {
+    Path file = form();
+    String original = Files.readString(file);
+    var choice = item(FormContentRead.read(file, VERSION), "КурсВалютыВводитсяВручную");
+    var fields = choice.nestedProperties.get("ChoiceList");
+    assertThat(fields).extracting(FormNestedProperty.Field::name).containsExactly("presentation", "value");
+    assertThat(fields.getFirst().detail()).isEqualTo("ru");
+    var request = change(choice.id, "ChoiceList", null);
+    String title = "Задать <курс> & сумму";
+    request.nestedValue = new FormNestedProperty.Change(fields, List.of(title, fields.getLast().value()));
+    FormItemPropertyEdit.apply(file, VERSION, List.of(request));
+    var written = item(FormContentRead.read(file, VERSION), "КурсВалютыВводитсяВручную");
+    assertThat(written.choicePresentation).isEqualTo(title);
+    assertThat(written.nestedProperties.get("ChoiceList").getLast()).isEqualTo(fields.getLast());
+    String saved = Files.readString(file);
+    assertThat(saved).isEqualTo(original.replace("вводится вручную", "Задать &lt;курс&gt; &amp; сумму"));
+    assertThatThrownBy(() -> FormItemPropertyEdit.apply(file, VERSION, List.of(request)))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(saved);
+  }
+
+  @Test
+  void rejectsInvalidNestedNumberWithoutApplyingOtherChanges() throws Exception {
+    Path file = form();
+    String original = Files.readString(file);
+    var field = item(FormContentRead.read(file, VERSION), "Наценка");
+    var request = change(field.id, "MinValue", null);
+    request.nestedValue = new FormNestedProperty.Change(field.nestedProperties.get("MinValue"), List.of("вчера"));
+    var edits = List.of(change(field.id, "Visible", "false"), request);
+    assertThatThrownBy(() -> FormItemPropertyEdit.apply(file, VERSION, edits))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readString(file)).isEqualTo(original);
   }
 
   @Test
@@ -330,6 +459,20 @@ class FormItemPropertyEditTest {
     assertThatThrownBy(() -> FormItemPropertyEdit.apply(form, VERSION, List.of(change("150", "Group", "Поперёк"))))
       .isInstanceOf(IllegalArgumentException.class)
       .hasMessageContaining("Vertical");
+  }
+
+  @Test
+  void сбросСоставаКомандНеУдаляетВложенныеНастройкиИНеЗаписываетЧастьПравок() throws Exception {
+    Path file = reportForm();
+    byte[] before = Files.readAllBytes(file);
+    assertThat(Files.readString(file)).contains("<CommandSet>");
+
+    assertThatThrownBy(() -> FormItemPropertyEdit.apply(file, VERSION, List.of(
+      change(null, "Title", "Новый заголовок"),
+      change(null, "CommandSet", null))))
+      .isInstanceOf(IllegalArgumentException.class)
+      .hasMessageContaining("CommandSet");
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
   }
 
   @Test

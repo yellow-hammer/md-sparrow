@@ -74,6 +74,19 @@ class FormItemStructureEditTest {
   }
 
   @Test
+  void кнопкаОбщейКомандыСохраняетПутьКПараметру() throws Exception {
+    String id = FormItemStructureEdit.add(form, SchemaVersion.V2_20, null, null, """
+        {"type":"Button","name":"КартаМаршрута","commandName":"CommonCommand.КартаМаршрутаБизнесПроцесса",
+         "dataPath":"Items.Список.CurrentData.Ref"}
+        """);
+    FormItemDto added = item("КартаМаршрута");
+    assertThat(added.properties).containsEntry("CommandName", "CommonCommand.КартаМаршрутаБизнесПроцесса");
+    assertThat(added.dataPath).isEqualTo("Items.Список.CurrentData.Ref");
+    FormItemStructureEdit.delete(form, SchemaVersion.V2_20, id);
+    assertThat(text()).isEqualTo(original);
+  }
+
+  @Test
   void commandBarWithGroupAndButtonUsesNativeNodes() throws Exception {
     String id = FormItemStructureEdit.add(form, SchemaVersion.V2_20, null, null, """
         {"type":"CommandBar","name":"НоваяПанель","items":[

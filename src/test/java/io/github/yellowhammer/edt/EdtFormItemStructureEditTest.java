@@ -91,6 +91,19 @@ class EdtFormItemStructureEditTest {
   }
 
   @Test
+  void кнопкаОбщейКомандыСохраняетПутьКПараметру() throws Exception {
+    String id = EdtFormItemStructureEdit.add(form, model, null, null, """
+        {"type":"Button","name":"КартаМаршрута","commandName":"CommonCommand.КартаМаршрутаБизнесПроцесса",
+         "dataPath":"Items.Список.CurrentData.Ref"}
+        """);
+    FormItemDto added = item("КартаМаршрута");
+    assertThat(added.properties).containsEntry("CommandName", "CommonCommand.КартаМаршрутаБизнесПроцесса");
+    assertThat(added.dataPath).isEqualTo("Items.Список.CurrentData.Ref");
+    EdtFormItemStructureEdit.delete(form, model, id);
+    assertThat(text()).isEqualTo(original);
+  }
+
+  @Test
   void commandBarWithGroupAndButtonUsesNativeNodes() throws Exception {
     String id = EdtFormItemStructureEdit.add(form, model, null, null, """
         {"type":"CommandBar","name":"НоваяПанель","items":[
@@ -100,6 +113,7 @@ class EdtFormItemStructureEditTest {
         ]}
         """);
     assertThat(text()).contains("<commandName>Form.StandardCommand.Close</commandName>");
+    assertThat(item("НоваяКнопка").representation).isEqualTo("Auto");
     EdtFormItemStructureEdit.delete(form, model, id);
     assertThat(text()).isEqualTo(original);
     assertThat(Files.readString(appearance, StandardCharsets.UTF_8)).isEqualTo(originalAppearance);

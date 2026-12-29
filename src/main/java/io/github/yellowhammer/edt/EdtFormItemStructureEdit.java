@@ -327,7 +327,8 @@ public final class EdtFormItemStructureEdit {
     void verify(FormContentDto updated);
   }
 
-  private static void edit(Path formFile, EdtModel model, Change change, Check check) throws IOException {
+  /** Одинаковая проверка для свойств, состава и структуры формы. */
+  static void ensureEditable(Path formFile) throws IOException {
     if (!Files.isRegularFile(formFile)) {
       throw new IllegalArgumentException("Файл формы не найден: " + formFile);
     }
@@ -337,6 +338,10 @@ public final class EdtFormItemStructureEdit {
     }
     EdtAdoptedForms.ensureEditable(formFile);
     EdtOrdinaryForms.refuse(formFile);
+  }
+
+  private static void edit(Path formFile, EdtModel model, Change change, Check check) throws IOException {
+    ensureEditable(formFile);
     try {
       ConfigurationLanguage.with(formFile, () -> {
         editInLanguage(formFile, model, change, check);
@@ -808,7 +813,7 @@ public final class EdtFormItemStructureEdit {
     if (item.title() != null && kind.family() == FormItemKind.Family.GROUP) {
       title(out, item.title(), in, eol);
     }
-    if (item.dataPath() != null && kind.family() == FormItemKind.Family.FIELD) {
+    if (item.dataPath() != null && (kind.family() == FormItemKind.Family.FIELD || kind.family() == FormItemKind.Family.BUTTON)) {
       dataPath(out, item.dataPath(), in, eol);
     }
     tooltip(out, item.name(), tooltip, in, eol);
@@ -816,11 +821,16 @@ public final class EdtFormItemStructureEdit {
       contextMenu(out, item.name(), menu, in, eol);
     }
     if (kind.family() == FormItemKind.Family.BUTTON) {
-      if (!FormItemKind.commandContainer(parentType)) {
+      boolean commandBarButton = FormItemKind.commandContainer(parentType);
+      if (!commandBarButton) {
         line(out, in, "<type>UsualButton</type>", eol);
       }
       if (item.commandName() != null && !item.commandName().isBlank()) {
         line(out, in, "<commandName>" + escape(item.commandName()) + "</commandName>", eol);
+      }
+      if (commandBarButton) {
+        // Без явного Auto EDT выгружает Text, хотя Конфигуратор создаёт кнопку с автоматическим отображением.
+        line(out, in, "<representation>Auto</representation>", eol);
       }
       line(out, in, "<autoMaxWidth>true</autoMaxWidth>", eol);
       line(out, in, "<autoMaxHeight>true</autoMaxHeight>", eol);

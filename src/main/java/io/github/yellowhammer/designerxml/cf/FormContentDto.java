@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Содержимое управляемой формы: дерево элементов и данные формы.
@@ -45,6 +46,9 @@ public final class FormContentDto {
   /** Записанные значения цветов, шрифтов и картинок. */
   public Map<String, FormStructuredProperty> structuredProperties = new LinkedHashMap<>();
 
+  /** Поля составных свойств в порядке записи. */
+  public java.util.Map<String, List<FormNestedProperty.Field>> nestedProperties = new java.util.LinkedHashMap<>();
+
   /** Команды, исключённые из состава формы ({@code CommandSet/ExcludedCommand}). */
   public List<String> excludedCommands = new ArrayList<>();
 
@@ -53,6 +57,9 @@ public final class FormContentDto {
 
   /** Дерево элементов формы в порядке файла. */
   public List<FormItemDto> items = new ArrayList<>();
+
+  /** Пути с проверкой заполнения для предпросмотра в канале read-json. */
+  public Set<String> requiredPaths;
 
   /** Реквизиты формы. */
   public List<FormAttributeDto> attributes = new ArrayList<>();

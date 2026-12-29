@@ -54,6 +54,7 @@ import io.github.yellowhammer.designerxml.cf.FormDynamicListDto;
 import io.github.yellowhammer.designerxml.cf.FormCommandInterface;
 import io.github.yellowhammer.designerxml.cf.FormEventDto;
 import io.github.yellowhammer.designerxml.cf.FormItemDto;
+import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 import io.github.yellowhammer.designerxml.cf.MdTypeDescriptionDto;
 import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
@@ -148,6 +149,7 @@ public final class EdtFormCompositionEdit {
     String name;
     String title;
     String toolTip;
+    String picture;
     String action;
   }
 
@@ -430,7 +432,7 @@ public final class EdtFormCompositionEdit {
     });
   }
 
-  /** Меняет заголовок, подсказку и действие команды. */
+  /** Меняет заданные свойства команды, сохраняя остальные. */
   public static void setCommand(Path formFile, EdtModel model, String name, String definitionJson) throws IOException {
     String command = required(name, "name").trim();
     CommandDef def = parse(definitionJson, CommandDef.class);
@@ -459,8 +461,25 @@ public final class EdtFormCompositionEdit {
         } else if (current != null) {
           out.add(removal(form.xml, current.start(), current.end()));
         }
-      } else if (out.isEmpty()) {
-        throw new IllegalArgumentException("В описании нет ни заголовка, ни подсказки, ни действия команды.");
+      } else if (out.isEmpty() && def.picture == null) {
+        throw new IllegalArgumentException("Не указаны свойства команды.");
+      }
+      if (def.picture != null) {
+        Region picture = child(form.xml, entry, "picture");
+        FormStructuredProperty value = def.picture.isEmpty() ? null : FormStructuredProperty.picture(def.picture)
+            .validated("picture", FormStructuredProperty.PICTURE_VARIANTS, List.of());
+        if (picture != null) {
+          var current = form.content.commands.stream().filter(c -> command.equals(c.name)).findFirst().orElseThrow();
+          Region ref = EdtFormAppearance.pictureReference(form.xml, picture, current.picture);
+          if (value == null) {
+            out.add(removal(form.xml, picture.start(), picture.end()));
+          } else {
+            out.add(new Edit(ref.start(), ref.end(), value.pictureReference()));
+          }
+        } else if (value != null) {
+          out.add(feature(form, entry, eClass, "picture",
+              EdtFormAppearance.element(form.xml, "picture", value, "picture", indent, form.eol), indent));
+        }
       }
       return out;
     }, updated -> requireCommand(updated, command, true));
@@ -682,9 +701,7 @@ public final class EdtFormCompositionEdit {
 
   /** Где EDT держит обработчик: в описании вида или у самого элемента; неизвестное - отказ. */
   private static boolean extInfoEvent(String kind, String event) {
-    if ("SpreadsheetDocumentField".equals(kind)) {
-      kind = "SpreadSheetDocumentField";
-    }
+    kind = EdtFormPropertyNames.designerKind(kind);
     if ("Form".equals(kind)) {
       if (FORM_EVENTS.contains(event)) {
         return false;
@@ -866,15 +883,7 @@ public final class EdtFormCompositionEdit {
   }
 
   private static void edit(Path formFile, EdtModel model, Change change, Check check) throws IOException {
-    if (!Files.isRegularFile(formFile)) {
-      throw new IllegalArgumentException("Файл формы не найден: " + formFile);
-    }
-    Path owner = EdtFormItemStructureEdit.ownerMdo(formFile);
-    if (owner != null) {
-      EdtSupportRules.ensureEditable(owner);
-    }
-    EdtAdoptedForms.ensureEditable(formFile);
-    EdtOrdinaryForms.refuse(formFile);
+    EdtFormItemStructureEdit.ensureEditable(formFile);
     try {
       ConfigurationLanguage.with(formFile, () -> {
         String xml = Files.readString(formFile, StandardCharsets.UTF_8);

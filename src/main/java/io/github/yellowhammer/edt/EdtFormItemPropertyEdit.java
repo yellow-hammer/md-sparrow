@@ -45,6 +45,7 @@ import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyChangeDto;
+import io.github.yellowhammer.designerxml.cf.FormNestedProperty;
 import io.github.yellowhammer.designerxml.cf.FormItemStructureEdit;
 import io.github.yellowhammer.designerxml.cf.FormStructuredProperty;
 import io.github.yellowhammer.designerxml.SchemaVersion;
@@ -80,8 +81,7 @@ public final class EdtFormItemPropertyEdit {
    */
   public static void apply(Path formFile, EdtModel model, List<FormItemPropertyChangeDto> changes)
       throws IOException {
-    EdtAdoptedForms.ensureEditable(formFile);
-    EdtOrdinaryForms.refuse(formFile);
+    EdtFormItemStructureEdit.ensureEditable(formFile);
     try {
       ConfigurationLanguage.with(formFile, () -> {
         applyInLanguage(formFile, model, changes);
@@ -94,9 +94,6 @@ public final class EdtFormItemPropertyEdit {
 
   private static void applyInLanguage(Path formFile, EdtModel model, List<FormItemPropertyChangeDto> changes)
       throws IOException {
-    if (!Files.isRegularFile(formFile)) {
-      throw new IllegalArgumentException("Файл формы не найден: " + formFile);
-    }
     if (changes == null || changes.isEmpty()) {
       return;
     }
@@ -157,6 +154,38 @@ public final class EdtFormItemPropertyEdit {
       throw new IllegalArgumentException("В форме нет элемента " + itemId);
     }
     Region owner = item.region();
+    if (change.commandSet != null) {
+      var commands = item.node().list("excludedCommands");
+      change.commandSet.check(change, item.kind(), commands.stream().map(EdtNode::value).toList());
+      var written = EdtObjectRegions.nested(xml, owner, "excludedCommands");
+      String indent = indentOf(xml, owner.start()) + INDENT;
+      if (!written.isEmpty()) {
+        indent = indentOf(xml, written.getFirst().start());
+        for (int i = 1; i < written.size(); i++) {
+          if (!xml.substring(written.get(i - 1).end(), written.get(i).start()).isBlank()) {
+            throw new IllegalArgumentException("Между командами есть другие настройки");
+          }
+        }
+      }
+      String body = change.commandSet.excluded().stream().map(command -> "<excludedCommands>" + command + "</excludedCommands>")
+          .collect(java.util.stream.Collectors.joining(eol(xml) + indent));
+      if (!written.isEmpty()) {
+        Region current = new Region(written.getFirst().start(), written.getLast().end());
+        return body.isEmpty() ? removal(xml, current) : new Edit(current.start(), current.end(), body);
+      }
+      int at = insertionPoint(xml, owner, item.eClass(), "excludedCommands");
+      return new Edit(at, at, body.isEmpty() ? "" : indent + body + eol(xml));
+    }
+    if (change.nestedValue != null && "UserVisible".equals(name) && item.node().list("userVisible").isEmpty()
+        && item.eClass() != null && item.eClass().getEStructuralFeature("userVisible") != null) {
+      FormNestedProperty.checkVisibility(change);
+      int at = insertionPoint(xml, owner, item.eClass(), "userVisible");
+      return new Edit(at, at, indentOf(xml, owner.start()) + INDENT + "<userVisible/>" + eol(xml));
+    }
+    if (change.nestedValue != null) {
+      var patch = FormNestedProperty.patch(xml, owner, item.node(), change, true);
+      return new Edit(patch.start(), patch.end(), patch.text());
+    }
     EClass ownerClass = item.eClass();
     EStructuralFeature feature = feature(ownerClass, name);
     EClass extInfo = null;
@@ -191,6 +220,12 @@ public final class EdtFormItemPropertyEdit {
     Region current = localized
         ? EdtObjectRegions.byKey(xml, written, ConfigurationLanguage.current())
         : first(written);
+    if (current.found() && EdtFormItemProperties.auxiliaryDataPath(feature)) {
+      PropertyNode path = propertyNode(item.node(), name);
+      if (path == null || !EdtFormContent.isAuxiliaryDataPath(path.node())) {
+        throw new IllegalArgumentException("Свойство " + name + " содержит неподдерживаемый путь к данным.");
+      }
+    }
     if (clearing) {
       return current.found() ? removal(xml, current) : null;
     }
@@ -199,13 +234,8 @@ public final class EdtFormItemPropertyEdit {
       if (replacement != null && "picture".equals(appearance)) {
         PropertyNode property = propertyNode(item.node(), name);
         FormStructuredProperty picture = property == null ? null : EdtFormAppearance.read(property.node());
-        Region ref = first(EdtObjectRegions.nested(xml, current, "picture"));
-        if (picture == null || "unsupported".equals(picture.variant()) || !ref.found()) {
-          throw new IllegalArgumentException("Свойство содержит картинку без поддерживаемой ссылки.");
-        }
-        int contentStart = xml.indexOf('>', ref.start()) + 1;
-        int contentEnd = xml.lastIndexOf("</", ref.end() - 1);
-        return new Edit(contentStart, contentEnd, replacement.pictureReference());
+        Region ref = EdtFormAppearance.pictureReference(xml, current, picture);
+        return new Edit(ref.start(), ref.end(), replacement.pictureReference());
       }
       Region value = localized
           ? EdtObjectRegions.childRegion(xml, current, "value")
@@ -330,7 +360,8 @@ public final class EdtFormItemPropertyEdit {
     for (EStructuralFeature feature : eClass.getEAllStructuralFeatures()) {
       boolean localized = LOCAL_STRING.equals(feature.getEType().getName());
       if (feature.isTransient() || (!localized && feature.isMany())
-          || (!localized && feature instanceof EReference && EdtFormAppearance.kind(feature) == null)) {
+          || (!localized && feature instanceof EReference && EdtFormAppearance.kind(feature) == null
+              && !EdtFormItemProperties.auxiliaryDataPath(feature))) {
         continue;
       }
       if (feature.getName().equalsIgnoreCase(name)) {
@@ -366,6 +397,11 @@ public final class EdtFormItemPropertyEdit {
       return EdtFormAppearance.element(xml, name, change.structuredValue, EdtFormAppearance.kind(feature), indent, eol(xml));
     }
     String value = change.value;
+    if (EdtFormItemProperties.auxiliaryDataPath(feature)) {
+      return "<" + name + " xsi:type=\"form:DataPath\">" + eol(xml)
+          + indent + INDENT + "<segments>" + escape(value) + "</segments>" + eol(xml)
+          + indent + "</" + name + ">";
+    }
     if (LOCAL_STRING.equals(feature.getEType().getName())) {
       String eol = eol(xml);
       return "<" + name + ">" + eol
@@ -424,6 +460,14 @@ public final class EdtFormItemPropertyEdit {
       if (item == null) {
         throw new IllegalStateException("После записи в форме нет элемента " + change.itemId);
       }
+      if (change.commandSet != null) {
+        change.commandSet.verify(item.list("excludedCommands").stream().map(EdtNode::value).toList());
+        continue;
+      }
+      if (change.nestedValue != null) {
+        change.nestedValue.verify(FormNestedProperty.read(item, true).get(change.property));
+        continue;
+      }
       PropertyNode property = propertyNode(item, change.property.trim());
       FormStructuredProperty appearance = property == null ? null : EdtFormAppearance.read(property.node());
       if (appearance != null || change.structuredValue != null) {
@@ -458,6 +502,9 @@ public final class EdtFormItemPropertyEdit {
 
   private record PropertyNode(EdtNode owner, EdtNode node) {
     String written() {
+      if (EdtFormContent.isAuxiliaryDataPath(node)) {
+        return EdtFormContent.segments(node);
+      }
       return node.children().isEmpty() ? node.value() : EdtPropertyValues.localized(owner, node.kind());
     }
   }

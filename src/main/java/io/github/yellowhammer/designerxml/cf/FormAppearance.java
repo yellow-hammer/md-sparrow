@@ -192,6 +192,11 @@ final class FormAppearance {
 
   static XmlGranularPatch.Replacement replacePictureReference(String xml, int start, FormStructuredProperty value)
     throws IOException {
+    XmlTextRegions.Element ref = pictureReference(xml, start);
+    return new XmlGranularPatch.Replacement(ref.openEnd, ref.closeStart, value.pictureReference());
+  }
+
+  static XmlTextRegions.Element pictureReference(String xml, int start) throws IOException {
     XmlTextRegions.Element picture = XmlTextRegions.parse(xml);
     while (picture != null && picture.start < start) {
       picture = picture.children.stream().filter(child -> child.start <= start && start < child.end)
@@ -202,10 +207,10 @@ final class FormAppearance {
         || "unsupported".equals(FormStructuredProperty.picture(ref.value()).variant())) {
       throw new IllegalArgumentException("Свойство содержит картинку без поддерживаемой ссылки.");
     }
-    return new XmlGranularPatch.Replacement(ref.openEnd, ref.closeStart, value.pictureReference());
+    return ref;
   }
 
-  private static String namespace(String xml, String reference) {
+  static String namespace(String xml, String reference) {
     int separator = reference.indexOf(':');
     if (separator < 0 || reference.startsWith("#")) {
       return "";

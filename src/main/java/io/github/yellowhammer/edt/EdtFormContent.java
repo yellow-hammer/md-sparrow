@@ -32,6 +32,7 @@ import org.eclipse.emf.ecore.EEnumLiteral;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.FormAttributeDto;
+import io.github.yellowhammer.designerxml.cf.FormNestedProperty;
 import io.github.yellowhammer.designerxml.cf.FormDynamicListDto;
 import io.github.yellowhammer.designerxml.cf.FormCommandDto;
 import io.github.yellowhammer.designerxml.cf.FormCommandInterface;
@@ -92,7 +93,14 @@ public final class EdtFormContent {
   public static FormContentDto read(EdtNode form, EdtModel model) {
     FormContentDto dto = new FormContentDto();
     dto.title = EdtPropertyValues.localized(form, "title");
+    dto.nestedProperties = FormNestedProperty.read(form, true);
     dto.properties = properties(form, FormItemPropertyDictionary.FORM_KIND, dto.structuredProperties);
+    dto.properties.put("Customizable", Boolean.toString(Boolean.parseBoolean(form.property("allowFormCustomize"))));
+    for (EdtNode command : form.list("excludedCommands")) {
+      if (!command.value().isBlank()) {
+        dto.excludedCommands.add(command.value());
+      }
+    }
     dto.items = items(form, model);
     dto.attributes = attributes(form, model);
     dto.commands = commands(form);
@@ -115,6 +123,11 @@ public final class EdtFormContent {
     // Свойства вида элемента лежат в его описании, а конфигуратор пишет их вровень с остальными
     for (EdtNode info : node.list(EXT_INFO)) {
       collectProperties(info, kind, properties, structured);
+      // В 1C:EDT выключенный флаг у таблицы динамического списка не записывается.
+      if ((TYPE_PREFIX + "DynamicListTableExtInfo").equals(info.attributes().get("xsi:type"))) {
+        properties.putIfAbsent("AllowGettingCurrentRowURL", "false");
+        properties.put("ChangeRowSet", Boolean.toString(Boolean.parseBoolean(node.property("changeRowSet"))));
+      }
     }
     return properties;
   }
@@ -133,6 +146,14 @@ public final class EdtFormContent {
         }
         if (value != null) {
           structured.putIfAbsent(designer.name, value);
+        }
+      } else if (isAuxiliaryDataPath(child)) {
+        properties.putIfAbsent(designer.name, segments(child));
+      } else if (!child.property("key").isEmpty()) {
+        // Палитра читает значения из properties, в том числе переводы заголовков и подсказок.
+        String localized = EdtPropertyValues.localized(node, child.kind());
+        if (!localized.isEmpty()) {
+          properties.putIfAbsent(designer.name, localized);
         }
       } else if (child.children().isEmpty() && !child.value().isEmpty()) {
         properties.putIfAbsent(designer.name, EdtFormPropertyNames.value(designer, child.value()));
@@ -178,12 +199,20 @@ public final class EdtFormContent {
     item.type = kindOf(node, container, model);
     item.attached = !"items".equals(container);
     item.name = node.name();
+    if ("Table".equals(item.type) || "SpreadsheetDocumentField".equals(item.type)) {
+      for (EdtNode command : node.list("excludedCommands")) {
+        if (!command.value().isBlank()) {
+          item.excludedCommands.add(command.value());
+        }
+      }
+    }
     item.id = node.property("id");
     item.title = EdtPropertyValues.localized(node, "title");
     item.dataPath = dataPath(node);
     if (FormItemKind.additionType(item.type) != null) {
       item.additionSource = node.property("source");
     }
+    item.nestedProperties = FormNestedProperty.read(node, true);
     item.properties = properties(node, item.type, item.structuredProperties);
     item.group = item.properties.get("Group");
     item.showTitle = item.properties.get("ShowTitle");
@@ -196,6 +225,9 @@ public final class EdtFormContent {
         .filter(label -> !label.isEmpty())
         .orElse(null);
     item.visible = flag(node, "visible");
+    // В пустом userVisible значение common по умолчанию равно false.
+    item.userVisible = node.list("userVisible").stream().findFirst()
+        .map(value -> Boolean.valueOf(value.property("common"))).orElse(null);
     item.enabled = flag(node, "enabled");
     item.readOnly = flag(node, "readOnly");
     item.width = item.properties.get("Width");
@@ -208,11 +240,19 @@ public final class EdtFormContent {
   }
 
   /** Путь к данным: у EDT он записан сегментами во вложенном узле, конфигуратор пишет его строкой. */
+  static boolean isAuxiliaryDataPath(EdtNode node) {
+    return node.kind().endsWith("DataPath") && (TYPE_PREFIX + "DataPath").equals(node.attributes().get("xsi:type"))
+        && node.children().stream().allMatch(child -> "segments".equals(child.kind()) && child.children().isEmpty());
+  }
+
+  static String segments(EdtNode node) {
+    return String.join(".", node.list("segments").stream().map(EdtNode::value).toList());
+  }
+
   private static String dataPath(EdtNode node) {
     for (EdtNode path : node.list("dataPath")) {
-      List<String> segments = path.list("segments").stream().map(EdtNode::value).toList();
-      if (!segments.isEmpty()) {
-        return String.join(".", segments);
+      if (!path.list("segments").isEmpty()) {
+        return segments(path);
       }
     }
     return node.property("dataPath");
@@ -265,12 +305,14 @@ public final class EdtFormContent {
     for (EdtNode node : form.list("attributes")) {
       FormAttributeDto attribute = new FormAttributeDto();
       attribute.name = node.name();
+      attribute.required = "ShowError".equals(node.property("fillChecking"));
       attribute.type = type(node, model);
       attribute.title = title(node);
       // Колонки реквизита-таблицы лежат у него самого, как у конфигуратора
       for (EdtNode column : node.list("columns")) {
         FormAttributeDto dto = new FormAttributeDto();
         dto.name = column.name();
+        dto.required = "ShowError".equals(column.property("fillChecking"));
         dto.title = title(column);
         dto.type = type(column, model);
         attribute.columns.add(dto);
@@ -299,6 +341,7 @@ public final class EdtFormContent {
       command.name = node.name();
       command.title = EdtPropertyValues.localized(node, "title");
       command.toolTip = EdtPropertyValues.localized(node, "toolTip");
+      command.picture = node.list("picture").stream().findFirst().map(EdtFormAppearance::read).orElse(null);
       command.action = action(node);
       commands.add(command);
     }

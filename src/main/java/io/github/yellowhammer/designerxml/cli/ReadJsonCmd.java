@@ -64,6 +64,7 @@ import io.github.yellowhammer.designerxml.cf.FormContentDto;
 import io.github.yellowhammer.designerxml.cf.FormItemPropertyDictionary;
 import io.github.yellowhammer.designerxml.cf.FormItemKind;
 import io.github.yellowhammer.designerxml.cf.FormContentRead;
+import io.github.yellowhammer.designerxml.cf.FormFillChecking;
 import io.github.yellowhammer.designerxml.cf.FormListSchema;
 import io.github.yellowhammer.designerxml.cf.GoldenScaffold;
 import io.github.yellowhammer.designerxml.cf.ExternalArtifactPropertiesEdit;
@@ -89,6 +90,7 @@ import io.github.yellowhammer.edt.EdtObjectStructure;
 import io.github.yellowhammer.edt.EdtPropertyEnums;
 import io.github.yellowhammer.designerxml.cf.MdObjectPropertyEnums;
 import io.github.yellowhammer.designerxml.cf.MdObjectOpen;
+import io.github.yellowhammer.designerxml.cf.FormGlobalCommands;
 import io.github.yellowhammer.designerxml.cf.MdObjectStructureDto;
 import io.github.yellowhammer.designerxml.cf.MdObjectStructureRead;
 import io.github.yellowhammer.designerxml.cf.ProjectMetadataGraphBuilder;
@@ -202,6 +204,7 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-form-item-properties",
     "cf-form-item-kinds",
     "cf-form-standard-commands",
+    "cf-form-global-commands",
     "cf-dcs-info",
     "cf-dcs-settings-info",
     "cf-dcs-validate",
@@ -423,6 +426,10 @@ final class ReadJsonCmd implements Callable<Integer> {
           ? EdtFormItemStructureEdit.itemKinds(p.reqPath(p.formXml, "formXml"), EdtModel.bundled())
           : FormItemKind.available(p.version(), null));
       }
+      case "cf-form-global-commands": {
+        Path configuration = p.reqPath(p.configurationXml, "configurationXml");
+        return gson.toJson(FormGlobalCommands.read(configuration, EdtLayout.isObjectFile(configuration) ? null : p.version()));
+      }
       case "cf-form-standard-commands": {
         return gson.toJson(StandardCommandLabels.dto());
       }
@@ -439,6 +446,9 @@ final class ReadJsonCmd implements Callable<Integer> {
         FormContentDto dto = EdtLayout.isFormFile(p.formXml)
           ? EdtFormContent.read(form, EdtModel.bundled())
           : FormContentRead.read(form, p.version());
+        dto.requiredPaths = FormFillChecking.requiredPaths(dto,
+            p.configurationXml == null || p.configurationXml.isBlank() ? null : p.path(p.configurationXml),
+            EdtLayout.isFormFile(p.formXml) ? null : p.version());
         return gson.toJson(dto);
       }
       case "cf-role-rights-get": {
