@@ -34,7 +34,12 @@ public final class ObjectSelfReferences {
   private final String newName;
 
   private ObjectSelfReferences(String kind, String oldName, String newName) {
-    reference = Pattern.compile("\\s*(?:cfg:)?" + Pattern.quote(kind)
+    // DocumentRef относится к документу, а DocumentJournal и его типы к другому объекту.
+    String otherKinds = CfObjectPathResolver.subdirsByType().keySet().stream()
+      .filter(type -> type.startsWith(kind) && !type.equals(kind))
+      .map(Pattern::quote).collect(java.util.stream.Collectors.joining("|"));
+    String exclude = otherKinds.isEmpty() ? "" : "(?!" + otherKinds + ")";
+    reference = Pattern.compile("\\s*(?:cfg:)?" + exclude + Pattern.quote(kind)
       + "[A-Za-z0-9]*\\.(" + Pattern.quote(oldName) + ")(?=\\.|\\s*$)");
     String table = Pattern.quote(kind);
     for (var type : MdObjectAddType.values()) {
