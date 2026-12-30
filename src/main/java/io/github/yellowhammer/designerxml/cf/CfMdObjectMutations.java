@@ -54,6 +54,7 @@ public final class CfMdObjectMutations {
     validateInputs(configurationXml, objectXml, xmlTag, objectName);
     SupportRules.ensureEditable(objectXml);
     DocumentJournalReferences.ensureUnused(objectXml, null);
+    MetadataReferenceGuard.ensureUnused(objectXml, null);
     ConfigurationChildObjectMutator.remove(configurationXml, xmlTag, objectName);
     deleteContentIfExists(objectXml, objectName);
     Files.deleteIfExists(objectXml);
@@ -91,6 +92,7 @@ public final class CfMdObjectMutations {
     String source = Files.readString(objectXml, StandardCharsets.UTF_8);
     String renamed = replaceObjectName(source, xmlTag, oldName, newName);
     var journals = DocumentJournalReferences.prepare(objectXml, null, newName);
+    MetadataReferenceGuard.ensureUnused(objectXml, null);
     Files.writeString(targetXml, renamed, StandardCharsets.UTF_8);
     moveContentIfExists(objectXml, xmlTag, oldName, newName);
     ObjectSelfReferences.renameInForms(targetXml.resolveSibling(newName), xmlTag, oldName, newName);

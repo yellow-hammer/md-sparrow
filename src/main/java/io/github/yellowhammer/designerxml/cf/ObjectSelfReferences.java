@@ -157,7 +157,7 @@ public final class ObjectSelfReferences {
     }
   }
 
-  private static boolean isReference(XmlTextRegions.Element node, String parentType) {
+  static boolean isReference(XmlTextRegions.Element node, String parentType) {
     if ("DesignTimeRef".equals(node.type) || "MDObjectRef".equals(node.type)) {
       return true;
     }
