@@ -430,10 +430,19 @@ class EdtObjectScaffoldTest {
       assertThat(files).as(kind.name()).isNotEmpty().containsExactlyInAnyOrderElementsOf(golden);
       for (String file : golden) {
         Path written = root.resolve(file.replace(proto, name));
+        String expected = EdtObjectScaffold.golden(file);
+        if (kind == MdObjectAddType.CATALOG && file.endsWith(".mdo")) {
+          // Конфигуратор оставляет эти пять полей пустыми, в эталоне они заполнены именем.
+          for (String field : List.of("objectPresentation", "extendedObjectPresentation", "listPresentation",
+              "extendedListPresentation", "explanation")) {
+            expected = expected.replace("  <" + field + ">\n    <key>ru</key>\n    <value>" + proto
+                + "</value>\n  </" + field + ">\n", "");
+          }
+        }
         // Переводы строк у файла - проекта, у эталона - LF
         assertThat(normalized(Files.readString(written, StandardCharsets.UTF_8).replace("\r\n", "\n"), name, proto))
             .as(file)
-            .isEqualTo(normalized(EdtObjectScaffold.golden(file), proto, proto));
+            .isEqualTo(normalized(expected, proto, proto));
       }
 
       Path mdo = objectDir.resolve(name + ".mdo");

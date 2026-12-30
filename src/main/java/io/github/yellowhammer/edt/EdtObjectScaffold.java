@@ -30,11 +30,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -85,6 +85,11 @@ public final class EdtObjectScaffold {
 
   /** Синоним объекта: элемент верхнего уровня целыми строками. */
   private static final Pattern SYNONYM = Pattern.compile("(?m)^  <synonym>\\r?\\n(?:.*\\r?\\n)*?  </synonym>\\r?\\n");
+  // В пустом справочнике 1C:EDT опускает представления и пояснение из эталона.
+  private static final Pattern CATALOG_PRESENTATIONS = Pattern.compile(
+      "(?ms)^  <(objectPresentation|extendedObjectPresentation|listPresentation|extendedListPresentation|explanation)>"
+          + ".*?</\\1>\\n");
+
   private static final Pattern SYNONYM_VALUE = Pattern.compile("<value>[^<]*</value>");
 
   /** Код языка подписи: {@code <synonym><key>ru</key><value>...</value></synonym>}. */
@@ -127,8 +132,9 @@ public final class EdtObjectScaffold {
       String synonym,
       boolean synonymEmpty) throws IOException {
     Set<String> taken = takenNames(configurationMdo, model, kind);
+    String prefix = EdtObjectReader.read(configurationMdo).property("namePrefix") + kind.namePrefix();
     for (int suffix = 1; suffix <= MAX_SUFFIX; suffix++) {
-      String candidate = kind.namePrefix() + suffix;
+      String candidate = prefix + suffix;
       if (!taken.contains(candidate)) {
         add(configurationMdo, model, kind, candidate, synonym, synonymEmpty);
         return candidate;
@@ -182,7 +188,7 @@ public final class EdtObjectScaffold {
       throw new IllegalArgumentException("Схема EDT не знает вид объекта " + kind.configurationXmlTag());
     }
     Path objectDir = sourceRoot.resolve(kind.cfSubdir()).resolve(name);
-    if (Files.exists(objectDir)) {
+    if (Files.exists(objectDir) || takenNames(configurationMdo, model, kind).contains(name)) {
       throw new IllegalArgumentException(UiLabels.alreadyExists(kind.configurationXmlTag(), name));
     }
     String proto = kind.namePrefix() + "1";
@@ -204,6 +210,9 @@ public final class EdtObjectScaffold {
       String markup = file.endsWith("/" + FORM_FILE) ? forms.emptyForm() : golden(file);
       String text = retargeted(parametrize(markup, proto, name, seed), language);
       if (file.equals(description)) {
+        if (kind == MdObjectAddType.CATALOG) {
+          text = CATALOG_PRESENTATIONS.matcher(text).replaceAll("");
+        }
         text = withSynonym(text, name, synonym, synonymEmpty);
       }
       Path target = objectDir.resolve(renamedPath(file.substring(directory.length()), proto, name));
@@ -373,7 +382,7 @@ public final class EdtObjectScaffold {
   /** Имена, которые уже заняты: в составе конфигурации и каталогами на диске. */
   private static Set<String> takenNames(Path configurationMdo, EdtModel model, MdObjectAddType kind)
       throws IOException {
-    Set<String> taken = new LinkedHashSet<>();
+    Set<String> taken = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     for (ChildObjectEntry entry : EdtConfigurationReader.listChildObjects(configurationMdo, model)) {
       if (entry.objectType().equals(kind.configurationXmlTag())) {
         taken.add(entry.name());
@@ -419,7 +428,7 @@ public final class EdtObjectScaffold {
   }
 
   /** Порядок свойств класса по схеме. */
-  private static List<String> order(EdtModel model, String className) {
+  static List<String> order(EdtModel model, String className) {
     EClass eClass = model.classOf(className);
     List<String> order = new ArrayList<>();
     if (eClass != null) {
@@ -536,7 +545,7 @@ public final class EdtObjectScaffold {
     return golden(resource).replace("\n", eol);
   }
 
-  private static int lineEnd(String xml, int end) {
+  static int lineEnd(String xml, int end) {
     int line = xml.indexOf('\n', end);
     return line < 0 ? xml.length() : line + 1;
   }

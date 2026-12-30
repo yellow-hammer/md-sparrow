@@ -55,6 +55,26 @@ class MdObjectAddTest {
   @TempDir
   Path workspace;
 
+  @ParameterizedTest
+  @EnumSource(SchemaVersion.class)
+  void новыйСправочникРасширенияПолучаетПрефиксИПустыеПредставления(SchemaVersion version) throws Exception {
+    Path root = workspace.resolve("cfe");
+    EmptyCfeScaffold.writeEmptyTree(root, "Надстройка", null, "нс_", EmptyCfeScaffold.Purpose.CUSTOMIZATION,
+      "Version8_3_13", null, version);
+    Path cfg = root.resolve(CfLayout.CONFIGURATION_XML);
+    String name = MdObjectAdd.addWithNextAvailableName(cfg, version, MdObjectAddType.CATALOG, null, true);
+    assertThat(name).isEqualTo("нс_Справочник1");
+    Path file = CfLayout.catalogObjectXml(root, name);
+    DesignerXml.read(file, version);
+    assertThat(Files.readString(file)).contains("<Synonym/>", "<ObjectPresentation/>", "<ExtendedObjectPresentation/>",
+      "<ListPresentation/>", "<ExtendedListPresentation/>", "<Explanation/>").doesNotContain("<v8:content>");
+    String second = MdObjectAdd.addWithNextAvailableName(cfg, version, MdObjectAddType.CATALOG, "А & Б <тест>", false);
+    assertThat(second).isEqualTo("нс_Справочник2");
+    Path secondFile = CfLayout.catalogObjectXml(root, second);
+    DesignerXml.read(secondFile, version);
+    assertThat(Files.readString(secondFile)).contains("<v8:content>А &amp; Б &lt;тест&gt;</v8:content>");
+  }
+
   private Path emptyCfg(SchemaVersion version, String dirName) throws Exception {
     Path cf = workspace.resolve(dirName + "-" + version.name());
     EmptyCfScaffold.writeEmptyTree(cf, CfLayout.DEFAULT_CONFIGURATION_NAME, null, null, null, version);
