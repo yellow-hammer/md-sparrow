@@ -25,6 +25,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.cf.BorrowedFormAttribute;
 import io.github.yellowhammer.designerxml.cf.CfLayout;
 import io.github.yellowhammer.designerxml.cf.ChildChoiceProperties;
 import io.github.yellowhammer.designerxml.cf.ObjectPropertyInheritance;
@@ -200,6 +201,7 @@ final class ReadJsonCmd implements Callable<Integer> {
     "cf-filter-criterion-fields",
     "cf-md-subsystem-command-interface-get",
     "external-artifact-properties-get",
+    "cf-form-attribute-borrow-files",
     "cf-form-content-get",
     "cf-form-item-properties",
     "cf-form-item-kinds",
@@ -441,6 +443,10 @@ final class ReadJsonCmd implements Callable<Integer> {
         var edit = gson.fromJson(p.req(p.payloadJson, "payloadJson"), FormListSchema.Edit.class);
         return gson.toJson(FormListSchema.preview(p.req(p.name, "name"), edit));
       }
+      case "cf-form-attribute-borrow-files":
+        return gson.toJson(BorrowedFormAttribute.relatedFiles(p.reqPath(p.formXml, "formXml"),
+          p.reqPath(p.configurationXml, "configurationXml"), p.reqPath(p.mainConfigurationXml, "mainConfigurationXml"),
+          p.req(p.name, "name")));
       case "cf-form-content-get": {
         java.nio.file.Path form = p.reqPath(p.formXml, "formXml");
         FormContentDto dto = EdtLayout.isFormFile(p.formXml)

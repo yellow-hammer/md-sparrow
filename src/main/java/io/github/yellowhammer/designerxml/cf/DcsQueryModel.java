@@ -81,6 +81,52 @@ final class DcsQueryModel {
     return new Selection(List.copyOf(fields), List.copyOf(skipped));
   }
 
+  /** Поля источников запроса списка. Строковые литералы и комментарии не создают зависимостей. */
+  static synchronized Map<String, java.util.Set<String>> listSources(String query) {
+    Value parsed = Script.API.invokeMember("parse", query);
+    Value statements = parsed.getMember("model").getMember("statements");
+    Map<String, java.util.Set<String>> result = new java.util.LinkedHashMap<>();
+    if (parsed.getMember("diagnostics").getArraySize() != 0 || statements.getArraySize() != 1) {
+      throw new IllegalArgumentException("Не удалось определить источники запроса списка. Заимствуйте его в Конфигураторе.");
+    }
+    Value tokens = Script.API.invokeMember("canonTokens", query);
+    Value parts = statements.getArrayElement(0).getMember("parts");
+    if (parts == null || parts.getArraySize() != 1) {
+      throw new IllegalArgumentException("Заимствуйте список с объединением в Конфигураторе.");
+    }
+    collectSources(parts.getArrayElement(0).getMember("from"), tokens, result);
+    return result;
+  }
+
+  private static void collectSources(Value entries, Value tokens, Map<String, java.util.Set<String>> result) {
+    if (entries == null || !entries.hasArrayElements()) {
+      return;
+    }
+    for (long i = 0; i < entries.getArraySize(); i++) {
+      Value entry = entries.getArrayElement(i);
+      Value source = entry.getMember("source");
+      if (!"table".equals(source.getMember("kind").asString())) {
+        throw new IllegalArgumentException("Заимствуйте список с вложенным запросом в Конфигураторе.");
+      }
+      String table = source.getMember("table").asString();
+      String[] path = table.split("\\.");
+      String kind = path.length == 2 ? MdQueryTables.tableKind(path[0]) : null;
+      if (kind == null) {
+        throw new IllegalArgumentException("Не удалось определить таблицу " + table + ".");
+      }
+      Value label = source.getMember("alias");
+      String alias = label == null || label.isNull() ? path[1] : label.asString();
+      var fields = result.computeIfAbsent(kind + "." + path[1], key -> new java.util.LinkedHashSet<>());
+      for (long j = 0; j + 2 < tokens.getArraySize(); j++) {
+        if (alias.equalsIgnoreCase(tokens.getArrayElement(j).asString())
+            && ".".equals(tokens.getArrayElement(j + 1).asString())) {
+          fields.add(alias + "." + tokens.getArrayElement(j + 2).asString());
+        }
+      }
+      collectSources(entry.getMember("joins"), tokens, result);
+    }
+  }
+
   static synchronized List<String> parametersOf(String query) {
     Value names = Script.API.invokeMember("parametersOf", query);
     List<String> out = new ArrayList<>();

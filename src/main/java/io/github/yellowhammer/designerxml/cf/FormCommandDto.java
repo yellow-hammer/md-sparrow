@@ -26,6 +26,9 @@ package io.github.yellowhammer.designerxml.cf;
  */
 public final class FormCommandDto {
 
+  /** Запись есть и в сохранённой форме расширения. */
+  public Boolean borrowed;
+
   public String name;
 
   /** Заголовок на языке конфигурации. */

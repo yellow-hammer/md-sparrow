@@ -705,12 +705,12 @@ public final class FormCompositionEdit {
 
   /**
    * Номер собственного реквизита или команды. В заимствованной форме оба формата хранят их
-   * в диапазоне от 1000000, даже если список пока пуст.
+   * в диапазоне от 1000001, даже если список пока пуст.
    *
    * @param baseMax максимальный номер в сохранённой форме, {@code null} для самостоятельной формы
    */
   public static String nextEntryId(int currentMax, Integer baseMax) {
-    int from = baseMax == null ? currentMax : Math.max(currentMax, Math.max(baseMax, 999_999));
+    int from = baseMax == null ? currentMax : Math.max(currentMax, Math.max(baseMax, 1_000_000));
     return String.valueOf(Math.incrementExact(from));
   }
 

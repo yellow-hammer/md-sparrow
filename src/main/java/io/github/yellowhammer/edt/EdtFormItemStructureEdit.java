@@ -118,6 +118,9 @@ public final class EdtFormItemStructureEdit {
       int[] ids = {base == null ? form.tree.maxId() : Math.max(form.tree.maxId(), base.maxId())};
       created[0] = String.valueOf(ids[0] + 1);
       Insertion at = insertion(form, parent, beforeId);
+      if (base != null) {
+        item.prepareAdoptedItem(version, form.attributes.stream().map(entry -> entry.name).toList(), form.commands);
+      }
       item.resolveDynamicLists(form.attributes);
       StringBuilder block = new StringBuilder();
       appendItem(block, item, defaults, ids, at.indent, form.eol, parentType);
@@ -164,6 +167,10 @@ public final class EdtFormItemStructureEdit {
       String old = node.name;
       if (old.equals(newName)) {
         return List.of();
+      }
+      EdtFormTree base = EdtAdoptedForms.itemTree(formFile);
+      if (base != null && base.item(node.id) != null) {
+        throw new IllegalArgumentException("Нельзя переименовать заимствованный элемент " + old + ".");
       }
       Map<String, String> renames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
       renames.put(old, newName);
@@ -286,6 +293,7 @@ public final class EdtFormItemStructureEdit {
     final String eol;
     final Map<String, String> types = new HashMap<>();
     final List<FormAttributeDto> attributes;
+    final List<String> commands;
 
     Form(String xml, String appearance, EdtModel model) throws IOException {
       this.xml = xml;
@@ -300,6 +308,7 @@ public final class EdtFormItemStructureEdit {
       FormContentDto content = EdtFormContent.read(EdtObjectReader.parse(xml), model);
       collectTypes(content.items, types);
       this.attributes = content.attributes;
+      this.commands = content.commands.stream().map(entry -> entry.name).toList();
     }
 
     /** Вид элемента в записи конфигуратора: {@code InputField}, {@code UsualGroup}, {@code Table}. */
@@ -628,8 +637,11 @@ public final class EdtFormItemStructureEdit {
         line(out, in, "<showInFooter>true</showInFooter>", eol);
         if (input) {
           line(out, in, "<extInfo xsi:type=\"form:InputFieldExtInfo\">", eol);
-          for (String flag : List.of("autoMaxWidth", "autoMaxHeight", "wrap", "chooseType", "typeDomainEnabled",
-              "textEdit")) {
+          for (String flag : List.of("autoMaxWidth", "autoMaxHeight", "wrap", "extendedEditMultipleValues",
+              "chooseType", "typeDomainEnabled", "textEdit")) {
+            if ("extendedEditMultipleValues".equals(flag) && !item.extendedEditMultipleValues()) {
+              continue;
+            }
             line(out, in + INDENT, "<" + flag + ">true</" + flag + ">", eol);
           }
           if (platform == EdtFormPlatform.V2_21) {

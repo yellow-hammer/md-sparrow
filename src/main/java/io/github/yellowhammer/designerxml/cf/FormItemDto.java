@@ -32,6 +32,9 @@ import java.util.List;
  */
 public final class FormItemDto {
 
+  /** Запись есть и в сохранённой форме расширения. */
+  public Boolean borrowed;
+
   /** Имя элемента в XML: {@code UsualGroup}, {@code InputField}, {@code Table} и т.д. */
   public String type;
 

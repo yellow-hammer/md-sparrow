@@ -186,15 +186,19 @@ public final class MdQueryTables {
     return compositions == null ? List.of() : compositions.collected();
   }
 
+  static String tableKind(String name) {
+    return NAMES.objects.entrySet().stream()
+      .filter(e -> name.equalsIgnoreCase(e.getKey()) || name.equalsIgnoreCase(e.getValue()))
+      .map(Map.Entry::getKey).findFirst().orElse(null);
+  }
+
   /** По описанию источника отличаем табличную часть от перехода по ссылке в запросе СКД. */
   static Optional<List<String>> tabularSectionNames(Path template, SchemaVersion version, String table) {
     String[] path = table.split("\\.");
     if (path.length != 2) {
       return Optional.of(List.of());
     }
-    String type = NAMES.objects.entrySet().stream()
-      .filter(e -> path[0].equalsIgnoreCase(e.getKey()) || path[0].equalsIgnoreCase(e.getValue()))
-      .map(Map.Entry::getKey).findFirst().orElse(null);
+    String type = tableKind(path[0]);
     if (type == null || !REF_KINDS.contains(type) || "Enum".equals(type)) {
       return Optional.of(List.of());
     }

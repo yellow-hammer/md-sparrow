@@ -167,9 +167,29 @@ public final class FormItemPropertyEdit {
         current.end(),
         XmlGranularPatch.formatReplacementPreservingIndent(xml, current.start(), elementXml)));
     }
+    if (itemId != null && "Visible".equals(name)) {
+      // У кнопки платформа пишет CommandName после Visible вопреки порядку в XSD.
+      String first = switch (item.type()) {
+        case "Button" -> "Type";
+        case "InputField", "CheckBoxField", "LabelField" -> "DataPath";
+        case "Table" -> "Representation";
+        case "UsualGroup", "LabelDecoration" -> "";
+        default -> null;
+      };
+      if (first != null) {
+        for (var entry : item.properties().entrySet()) {
+          if (!entry.getKey().equals(first)) {
+            return Optional.of(insertBeforeProperty(xml, entry.getValue(), elementXml));
+          }
+        }
+      }
+    }
     if (itemId == null && "Title".equals(name) && !item.properties().isEmpty()) {
       // Заголовок самой формы конфигуратор выгружает первым, до свойств основного реквизита.
       return Optional.of(insertBeforeProperty(xml, item.properties().values().iterator().next(), elementXml));
+    }
+    if ("Title".equals(name) && item.properties().containsKey("ExtendedEditMultipleValues")) {
+      return Optional.of(insertBeforeProperty(xml, item.properties().get("ExtendedEditMultipleValues"), elementXml));
     }
     if ("TextColor".equals(name) && item.properties().containsKey("Font")) {
       return Optional.of(insertBeforeProperty(xml, item.properties().get("Font"), elementXml));

@@ -68,7 +68,8 @@ public final class ObjectPropertyInheritance {
     SchemaVersion baseVersion = baseEdt ? null : SchemaVersion.valueOf(MetaDataObjectHeadReader.toSchemaVersionFlag(
       MetaDataObjectHeadReader.readMetaDataObjectVersion(file)));
     var base = new Source(file, baseVersion);
-    String uid = source.properties.value(source.edt ? "extendedConfigurationObject" : "ExtendedConfigurationObject");
+    String uid = source.edt ? source.owner.attributes.getOrDefault("extendedConfigurationObject", "")
+      : source.properties.value("ExtendedConfigurationObject");
     if (base.adopted() || !base.owner.local.equals(source.owner.local) ||
       !uid.isBlank() && !uid.equalsIgnoreCase(base.owner.attributes.get("uuid"))) {
       return null;
@@ -101,7 +102,13 @@ public final class ObjectPropertyInheritance {
       }
     }
     String updated = XmlGranularPatch.apply(source.xml, edits);
-    XmlTextRegions.parse(updated);
+    Element root = XmlTextRegions.parse(updated);
+    // У заимствованного объекта пустой блок остаётся на месте, включая атрибут типа в EDT.
+    Element block = source.edt ? root.child("extension") : root.child(source.owner.local).child("InternalInfo");
+    if (block != null && !block.empty() && updated.substring(block.openEnd, block.closeStart).isBlank()
+        && resets.keySet().stream().anyMatch(source.states::containsKey)) {
+      updated = updated.substring(0, block.openEnd - 1) + "/>" + updated.substring(block.end);
+    }
     Files.writeString(object, updated);
   }
 

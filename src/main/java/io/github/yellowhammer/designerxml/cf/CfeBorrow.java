@@ -22,11 +22,13 @@
 package io.github.yellowhammer.designerxml.cf;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.staging.WriteSession;
 
 import jakarta.xml.bind.JAXBException;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -39,8 +41,8 @@ import java.util.regex.Pattern;
 /**
  * Заимствование объекта конфигурации в расширение.
  *
- * <p>Платформа связывает заимствованный объект с оригиналом по имени, а все
- * идентификаторы у него свои: шапка берётся из расширения, список порождаемых типов -
+ * <p>У заимствованного объекта собственные идентификаторы. При хранении соответствий
+ * UUID оригинала записывается отдельно. Шапка берётся из расширения, список порождаемых типов -
  * из оригинала. Идентификаторы заменяются детерминированными новыми, к типам
  * добавляются состояния, которые платформа ставит при заимствовании, а без них
  * {@code InternalInfo} пишется пустым. Свойства сводятся к принадлежности, имени,
@@ -103,6 +105,7 @@ public final class CfeBorrow {
     new KindProperty("Document", "RegisterRecords", false, SchemaVersion.V2_10, SchemaVersion.V2_22),
     new KindProperty("Subsystem", "Content", false, SchemaVersion.V2_10, SchemaVersion.V2_22),
     new KindProperty("DefinedType", "Type", false, SchemaVersion.V2_10, SchemaVersion.V2_22),
+    new KindProperty("Form", "FormType", true, SchemaVersion.V2_10, SchemaVersion.V2_21),
     new KindProperty("CommonForm", "FormType", true, SchemaVersion.V2_10, SchemaVersion.V2_21),
     new KindProperty("CommonTemplate", "TemplateType", true, SchemaVersion.V2_15, SchemaVersion.V2_22),
     new KindProperty("CommonPicture", "AvailabilityForChoice", true, SchemaVersion.V2_10, SchemaVersion.V2_14),
@@ -118,6 +121,7 @@ public final class CfeBorrow {
   private static final Map<String, String> EXTENDED_ON_BORROW = Map.of(
     "Role", "Rights",
     "CommonForm", "Form",
+    "Form", "Form",
     "Subsystem", "CommandInterface");
   private static final SchemaVersion EXTENDED_ON_BORROW_SINCE = SchemaVersion.V2_19;
 
@@ -142,6 +146,31 @@ public final class CfeBorrow {
    */
   public static Path borrowObject(Path objectXml, Path extensionConfigurationXml, SchemaVersion sourceVersion)
     throws IOException, JAXBException {
+    return borrowObject(objectXml, extensionConfigurationXml, sourceVersion, null);
+  }
+
+  /**
+   * Заимствует объект или выбранную форму объекта вместе с её владельцем.
+   *
+   * @param objectXml описание объекта основной конфигурации
+   * @param extensionConfigurationXml описание расширения
+   * @param sourceVersion формат основной конфигурации
+   * @param formName имя подчинённой формы либо null для самого объекта
+   * @return путь к описанию владельца в расширении
+   * @throws IOException при ошибке чтения или записи
+   * @throws JAXBException при ошибке проверки метаданных
+   */
+  public static Path borrowObject(Path objectXml, Path extensionConfigurationXml, SchemaVersion sourceVersion,
+      String formName) throws IOException, JAXBException {
+    // Отказ при заимствовании зависимостей не должен оставлять сам объект в составе.
+    if (extensionConfigurationXml.getFileSystem() == FileSystems.getDefault()) {
+      try (var session = WriteSession.open()) {
+        Path result = borrowObject(session.path(objectXml), session.path(extensionConfigurationXml),
+          sourceVersion, formName);
+        session.publish();
+        return Path.of(result.toString());
+      }
+    }
     String original = Files.readString(objectXml, StandardCharsets.UTF_8);
     Matcher root = ROOT_NODE.matcher(original);
     if (!root.find()) {
@@ -149,11 +178,16 @@ public final class CfeBorrow {
     }
     String containerLocal = root.group(1);
     String name = objectName(original);
+    CatalogNameConstraints.check(name);
+    if (!AdoptedStates.ADOPTED.equals(ObjectBelongingReader.read(extensionConfigurationXml))) {
+      throw new IllegalArgumentException("Для заимствования укажите конфигурацию расширения.");
+    }
     String subdir = objectXml.toAbsolutePath().normalize().getParent().getFileName().toString();
 
     Path extensionRoot = extensionConfigurationXml.toAbsolutePath().normalize().getParent();
     Path target = extensionRoot.resolve(subdir).resolve(name + ".xml");
-    if (Files.exists(target)) {
+    boolean existing = Files.exists(target);
+    if (existing && formName == null) {
       throw new IllegalArgumentException("Объект уже заимствован: " + name);
     }
 
@@ -163,16 +197,66 @@ public final class CfeBorrow {
         + " нет вида " + containerLocal + ".");
     }
     String configuration = Files.readString(extensionConfigurationXml, StandardCharsets.UTF_8);
-    String adopted = buildAdoptedXml(original, configuration, containerLocal, root.group(2), name, version);
-    MdObjectStructureRead.read(adopted.getBytes(StandardCharsets.UTF_8), version);
-
-    String updated = insertChildEntry(configuration, containerLocal, name);
+    String adopted = existing ? Files.readString(target)
+      : buildAdoptedXml(original, configuration, containerLocal, root.group(2), name, version);
+    String updated = existing ? configuration : insertChildEntry(configuration, containerLocal, name);
     io.github.yellowhammer.designerxml.DesignerXml.unmarshal(
       version, new java.io.ByteArrayInputStream(updated.getBytes(StandardCharsets.UTF_8)));
 
+    Path descriptor = null;
+    String form = null;
+    Path content = null;
+    Path sourceContent = null;
+    if (formName != null) {
+      CatalogNameConstraints.check(formName);
+      ChildObjectKinds.ensureAllowed(version, containerLocal, "Form");
+      if (existing) {
+        String link = ScaffoldPropertyEdit.leaf(adopted, "ExtendedConfigurationObject").orElse("");
+        if (!AdoptedStates.ADOPTED.equals(ObjectBelongingReader.read(target))
+            || !link.isEmpty() && !link.equalsIgnoreCase(root.group(2))) {
+          throw new IllegalArgumentException("В расширении уже есть другой объект с именем " + name + ".");
+        }
+      }
+      ChildNodeNames.ensureFree(adopted, containerLocal, "Form", formName, null, "Форма");
+      String sourceForm = Files.readString(FormScaffold.formDescriptorPath(objectXml, formName));
+      Matcher node = ROOT_NODE.matcher(sourceForm);
+      if (!node.find() || !"Form".equals(node.group(1)) || !objectName(sourceForm).equals(formName)) {
+        throw new IllegalArgumentException("Не найдено описание формы " + formName + ".");
+      }
+      descriptor = FormScaffold.formDescriptorPath(target, formName);
+      if (Files.exists(descriptor)) {
+        throw new IllegalArgumentException("Форма уже есть в расширении: " + formName);
+      }
+      form = buildAdoptedXml(sourceForm, configuration, "Form", node.group(2), formName, version);
+      io.github.yellowhammer.designerxml.DesignerXml.unmarshal(
+        version, new java.io.ByteArrayInputStream(form.getBytes(StandardCharsets.UTF_8)));
+      sourceContent = FormScaffold.formContentPath(objectXml, formName);
+      content = FormScaffold.formContentPath(target, formName);
+      adopted = FormScaffold.insertFormEntry(adopted, containerLocal, formName, version);
+    } else if ("CommonForm".equals(containerLocal)) {
+      sourceContent = objectXml.resolveSibling(name).resolve("Ext/Form.xml");
+      content = target.resolveSibling(name).resolve("Ext/Form.xml");
+    }
+    MdObjectStructureRead.read(adopted.getBytes(StandardCharsets.UTF_8), version);
+    if (content != null) {
+      if (Files.exists(content.getParent().getParent())) {
+        throw new IllegalArgumentException("Каталог формы уже есть в расширении: " + content.getParent().getParent());
+      }
+      String body = BorrowedForm.designer(Files.readString(sourceContent));
+      Files.createDirectories(content.getParent());
+      Files.writeString(content, body);
+      BorrowedForm.copyItemPictures(sourceContent.resolveSibling("Form"), content.resolveSibling("Form"));
+      if (descriptor != null) {
+        Files.writeString(descriptor, form);
+      }
+    }
     Files.createDirectories(target.getParent());
     Files.writeString(target, adopted, StandardCharsets.UTF_8);
-    Files.writeString(extensionConfigurationXml, updated, StandardCharsets.UTF_8);
+    if (!existing) {
+      ConfigurationChildObjectAppender.replace(extensionConfigurationXml, updated);
+      BorrowDependencies.afterBorrow(containerLocal, objectXml.toAbsolutePath(), target,
+        extensionConfigurationXml.toAbsolutePath(), version, false);
+    }
     return target;
   }
 
@@ -194,7 +278,8 @@ public final class CfeBorrow {
     String eol = header.contains("\r\n") ? "\r\n" : "\n";
     StringBuilder out = new StringBuilder(header);
     out.append('<').append(containerLocal).append(" uuid=\"")
-      .append(seededUuid("borrow|" + containerLocal + '|' + name + "|root")).append("\">").append(eol);
+      .append(seededUuid("borrow|" + containerLocal + '|'
+        + ("Form".equals(containerLocal) ? originalUuid : name) + "|root")).append("\">").append(eol);
     out.append(internalInfo(original, containerLocal, name, version, eol));
     // до 2.14 включительно платформа пишет принадлежность после комментария, с 2.15 - первой
     String belonging = "\t\t\t<ObjectBelonging>Adopted</ObjectBelonging>" + eol;
@@ -208,9 +293,16 @@ public final class CfeBorrow {
     if (!belongingFirst) {
       out.append(belonging);
     }
-    if (FormatProjection.hasElement(version, List.of(containerLocal, "Properties", "ActionOnConfigurationObjectMissing"))) {
+    boolean missingAction = FormatProjection.hasElement(version,
+      List.of(containerLocal, "Properties", "ActionOnConfigurationObjectMissing"));
+    boolean keepMapping = ScaffoldPropertyEdit.leaf(configuration, "KeepMappingToExtendedConfigurationObjectsByIDs")
+      .map(Boolean::parseBoolean).orElse(false);
+    if ((keepMapping || missingAction) && FormatProjection.hasElement(version,
+      List.of(containerLocal, "Properties", "ExtendedConfigurationObject"))) {
       out.append("\t\t\t<ExtendedConfigurationObject>").append(originalUuid)
         .append("</ExtendedConfigurationObject>").append(eol);
+    }
+    if (missingAction) {
       out.append("\t\t\t<ActionOnConfigurationObjectMissing>Auto</ActionOnConfigurationObjectMissing>").append(eol);
     }
     out.append(kindProperties(original, containerLocal, version, eol));
