@@ -87,6 +87,7 @@ public final class EdtObjectStructure {
     collectRequired(dto, node, "");
 
     fillLists(dto, node);
+    fillServiceChildren(dto, node);
     if ("ExternalDataSource".equals(node.kind())) {
       // В источнике записаны ссылки на таблицы, сами таблицы лежат в отдельных файлах.
       String prefix = "ExternalDataSource." + node.name() + ".Table.";
@@ -111,6 +112,28 @@ public final class EdtObjectStructure {
     fillTemplates(dto, node, objectMdo, model);
     fillForms(dto, node, objectMdo, model);
     return dto;
+  }
+
+  private static void fillServiceChildren(MdObjectStructureDto dto, EdtNode node) {
+    for (EdtNode operation : node.list("operations")) {
+      String name = operation.name();
+      if (name.isBlank()) {
+        continue;
+      }
+      dto.operationParameters.put(name, names(operation.list("parameters")));
+      String handler = operation.property("procedureName");
+      if (!handler.isBlank()) {
+        dto.operationHandlers.put(name, handler);
+      }
+    }
+    for (EdtNode template : node.list("urlTemplates")) {
+      if (!template.name().isBlank()) {
+        dto.urlTemplateMethods.put(template.name(), template.list("methods").stream()
+          .filter(method -> !method.name().isBlank())
+          .map(method -> new MdObjectStructureDto.HttpMethodDto(method.name(), method.property("handler")))
+          .toList());
+      }
+    }
   }
 
   /**

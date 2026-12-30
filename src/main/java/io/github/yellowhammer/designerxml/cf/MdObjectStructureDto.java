@@ -80,7 +80,13 @@ public final class MdObjectStructureDto {
    */
   public java.util.Map<String, String> childSynonyms;
   public List<String> operations;
+  /** Параметры операций веб-сервиса по имени операции, в порядке объявления. */
+  public final java.util.Map<String, List<String>> operationParameters = new java.util.LinkedHashMap<>();
+  /** Имена назначенных процедур модуля веб-сервиса по имени операции. */
+  public final java.util.Map<String, String> operationHandlers = new java.util.LinkedHashMap<>();
   public List<String> urlTemplates;
+  /** Методы HTTP-сервиса по имени шаблона URL. У разных шаблонов имена методов могут совпадать. */
+  public final java.util.Map<String, List<HttpMethodDto>> urlTemplateMethods = new java.util.LinkedHashMap<>();
   public List<String> channels;
   public List<String> tables;
   /** Поля таблицы внешнего источника, каждое со своим полным адресом. */
@@ -179,6 +185,15 @@ public final class MdObjectStructureDto {
       this.contentFile = contentFile;
       this.binaryContent = binaryContent;
     }
+  }
+
+  /**
+   * Метод шаблона URL.
+   *
+   * @param name имя метода в дереве
+   * @param handler имя обработчика в модуле HTTP-сервиса или пустая строка
+   */
+  public record HttpMethodDto(String name, String handler) {
   }
 
   public static final class MdNodeDto {

@@ -217,14 +217,48 @@ public final class MdObjectStructureRead {
     dto.recalculations.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getRecalculation"))));
     dto.addressingAttributes.addAll(readNamedItems(
       listOrEmpty(invokeNoArgOrNull(childObjects, "getAddressingAttribute")), dto));
-    dto.operations.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getOperation"))));
-    dto.urlTemplates.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getURLTemplate"))));
+    readServiceChildren(childObjects, dto);
     dto.channels.addAll(readStringItems(
       listOrEmpty(invokeNoArgOrNull(childObjects, "getIntegrationServiceChannel"))));
     dto.tables.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getTable"))));
     dto.cubes.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getCube"))));
     dto.functions.addAll(readStringItems(listOrEmpty(invokeNoArgOrNull(childObjects, "getFunction"))));
     return dto;
+  }
+
+  private static void readServiceChildren(Object childObjects, MdObjectStructureDto dto) {
+    for (Object operation : JaxbReflect.listOptional(childObjects, "getOperation")) {
+      String name = extractItemName(operation);
+      if (name.isBlank()) {
+        continue;
+      }
+      dto.operations.add(name);
+      Object children = JaxbReflect.getOptional(operation, "getChildObjects");
+      dto.operationParameters.put(name, readStringItems(JaxbReflect.listOptional(children, "getParameter")));
+      Object properties = JaxbReflect.getOptional(operation, "getProperties");
+      String handler = safeString(JaxbReflect.getOptional(properties, "getProcedureName"));
+      if (!handler.isBlank()) {
+        dto.operationHandlers.put(name, handler);
+      }
+    }
+    for (Object template : JaxbReflect.listOptional(childObjects, "getURLTemplate")) {
+      String name = extractItemName(template);
+      if (name.isBlank()) {
+        continue;
+      }
+      dto.urlTemplates.add(name);
+      Object children = JaxbReflect.getOptional(template, "getChildObjects");
+      List<MdObjectStructureDto.HttpMethodDto> methods = new ArrayList<>();
+      for (Object method : JaxbReflect.listOptional(children, "getMethod")) {
+        String methodName = extractItemName(method);
+        if (!methodName.isBlank()) {
+          Object properties = JaxbReflect.getOptional(method, "getProperties");
+          methods.add(new MdObjectStructureDto.HttpMethodDto(methodName,
+            safeString(JaxbReflect.getOptional(properties, "getHandler"))));
+        }
+      }
+      dto.urlTemplateMethods.put(name, methods);
+    }
   }
 
   /** У отдельного XML без описания источника его имя доступно только в порождённых типах. */
