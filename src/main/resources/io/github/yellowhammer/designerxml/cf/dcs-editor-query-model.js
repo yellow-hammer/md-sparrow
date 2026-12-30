@@ -2025,8 +2025,24 @@
 				} else if (present(option.top)) {
 					result = result.slice(0, limit.number.s) + option.top + result.slice(limit.number.e);
 				} else if (!text.slice(limit.start, limit.number.s).includes('//')) {
-					const start = limit.start - Number(text[limit.start - 1] === ' ');
-					result = result.slice(0, start) + result.slice(limit.number.e);
+					// Если поле стоит на строке ПЕРВЫЕ, сохраняем его отступ. У отдельной
+					// строки ограничения убираем и перевод строки, но не соседний комментарий.
+					let start = limit.start;
+					let end = limit.number.e;
+					while (start > 0 && /[ \t]/.test(text[start - 1])) {
+						start--;
+					}
+					if (start > 0 && /[\r\n]/.test(text[start - 1])) {
+						while (end < text.length && /[ \t]/.test(text[end])) {
+							end++;
+						}
+						if (/[\r\n]/.test(text[end])) {
+							end += text.startsWith('\r\n', end) ? 2 : 1;
+						} else {
+							start = limit.start;
+						}
+					}
+					result = result.slice(0, start) + result.slice(end);
 				} else {
 					return null;
 				}
