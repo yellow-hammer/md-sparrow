@@ -1067,7 +1067,7 @@ public final class FormCompositionEdit {
     String xml, int start, int end, String tag, String value, String after) {
     Region current = region(xml, start, end, tag);
     if (current != null) {
-      return FormLocalizedProperty.change(xml, current.start, current.end, value);
+      return LocalizedPropertyPatch.change(xml, current.start, current.end, value);
     }
     return value.isEmpty() ? Optional.empty() : Optional.of(child(xml, start, end, tag, titleXml(tag, value), after));
   }

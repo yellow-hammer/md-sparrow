@@ -300,10 +300,29 @@ class DcsSettingsEditTest {
       dcs, SchemaVersion.V2_20, "Дополнительный5", Map.of("presentation", "Пятый вариант"));
     assertThat(Files.readString(dcs, StandardCharsets.UTF_8)).isEqualTo(replaced);
 
-    // многоязычное представление заменяется строкой языка конфигурации
+    // Многоязычное представление меняется только на языке конфигурации.
     DcsSettingsEdit.setSettingsVariantProps(
       dcs, SchemaVersion.V2_20, "Дополнительный1", Map.of("presentation", "Один"));
     assertThat(variants(info(dcs, "Дополнительный1")).get(0).get("presentation")).isEqualTo("Один");
+    assertThat(Files.readString(dcs)).isEqualTo(replaced.replace("Демо: Дополнительный 1", "Один"));
+    DcsSettingsEdit.setSettingsVariantProps(dcs, SchemaVersion.V2_20, "Дополнительный1", drop);
+    String cleared = Files.readString(dcs);
+    assertThat(cleared).doesNotContain("Демо: Дополнительный 1");
+    assertThat(variants(info(dcs, "Дополнительный1")).get(0)).containsKey("presentation");
+    assertThat(DcsXsdValidation.validate(dcs)).containsEntry("ok", true);
+  }
+
+  @Test
+  void variantPresentationRetainsOriginalStringType() throws Exception {
+    Path dcs = copySchema("src/cf/Documents/_ДемоЗаказПокупателя/Templates/ДанныеШаблонаСообщений/Ext/Template.xml");
+    String before = Files.readString(dcs);
+    DcsSettingsEdit.setSettingsVariantProps(dcs, SchemaVersion.V2_20, "Основной",
+      Map.of("presentation", "Выбор & <список>"));
+    String changed = Files.readString(dcs);
+    assertThat(changed).contains("Выбор &amp; &lt;список&gt;");
+    assertThat(changed.replace("Выбор &amp; &lt;список&gt;", "Основной")).isEqualTo(before);
+    DcsSettingsEdit.setSettingsVariantProps(dcs, SchemaVersion.V2_20, "Основной", Map.of("presentation", "Основной"));
+    assertThat(Files.readString(dcs)).isEqualTo(before);
   }
 
   @Test

@@ -33,10 +33,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
-/** Правит одну языковую строку в свойстве формы, сохраняя исходные теги и остальные переводы. */
-final class FormLocalizedProperty {
+/** Правит одну языковую строку в свойстве, сохраняя исходные теги и остальные переводы. */
+final class LocalizedPropertyPatch {
 
-  private FormLocalizedProperty() {
+  private LocalizedPropertyPatch() {
   }
 
   static Optional<XmlGranularPatch.Replacement> change(String xml, int start, int end, String value) {
@@ -116,7 +116,7 @@ final class FormLocalizedProperty {
 
   private static Property read(String element) {
     XMLInputFactory factory = new WstxInputFactory();
-    // Фрагмент пользуется префиксами, объявленными у корня формы.
+    // Фрагмент пользуется префиксами, объявленными у корня документа.
     factory.setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, false);
     try {
       XMLStreamReader reader = factory.createXMLStreamReader(new StringReader(element));
@@ -155,7 +155,7 @@ final class FormLocalizedProperty {
         reader.close();
       }
     } catch (XMLStreamException e) {
-      throw new IllegalArgumentException("Не удалось прочитать переводы свойства формы.", e);
+      throw new IllegalArgumentException("Не удалось прочитать переводы свойства.", e);
     }
   }
 
@@ -187,6 +187,6 @@ final class FormLocalizedProperty {
         return i + 1;
       }
     }
-    throw new IllegalArgumentException("Незакрытый XML-тег свойства формы.");
+    throw new IllegalArgumentException("Незакрытый XML-тег свойства.");
   }
 }

@@ -1538,18 +1538,40 @@ public final class DcsEdit {
   /**
    * Заголовок владельца: замена, вставка по xs:sequence либо снятие пустого.
    *
-   * <p>Эхо прочитанного заголовка файл не трогает: запись потеряла бы строки на других языках, форму
-   * {@code xs:string} и заголовок из одного пробела (так платформа прячет подпись колонки).
+   * <p>При правке меняется только перевод на языке конфигурации. Эхо сохраняет и форму
+   * {@code xs:string}, и заголовок из одного пробела (так платформа прячет подпись колонки).
    */
   private static Optional<XmlGranularPatch.Replacement> titleBlock(
     String text, List<XmlLines.Node> children, List<String> sequence, Object value) {
     XmlLines.Node current = child(children, "title");
-    if (current != null && value instanceof String title && !title.isEmpty()
-      && sameText(DcsSettingsRead.localizedText(text.substring(current.start(), current.end()),
-        DcsSettingsEdit.rootNamespaces(text)), title)) {
-      return Optional.empty();
+    if (current != null && (value == null || value instanceof String)) {
+      return changeLabel(text, current, value == null ? "" : (String) value);
     }
     return optionalBlock(text, children, sequence, "title", titleXml(value));
+  }
+
+  /** Заголовки и представления в выгрузке бывают простой строкой или набором переводов. */
+  static Optional<XmlGranularPatch.Replacement> changeLabel(String text, XmlLines.Node current, String value) {
+    String fragment = text.substring(current.start(), current.end());
+    if (!value.isEmpty() && sameText(DcsSettingsRead.localizedText(fragment, DcsSettingsEdit.rootNamespaces(text)), value)) {
+      return Optional.empty();
+    }
+    Matcher type = XSI_TYPE.matcher(startTag(text, current));
+    if (type.find() && "xs:string".equals(type.group(1))) {
+      if (value.isBlank()) {
+        return Optional.of(LocalizedPropertyPatch.remove(text, current.start(), current.end()));
+      }
+      String escaped = DcsRead.escape(XmlGranularPatch.lineBreaks(value, XmlLines.newline(text)));
+      int close = fragment.lastIndexOf("</");
+      if (close >= 0) {
+        return Optional.of(new XmlGranularPatch.Replacement(XmlLines.startTagEnd(text, current.start()) + 1,
+          current.start() + close, escaped));
+      }
+      String tag = DcsSettingsEdit.qualifiedName(text, current.start());
+      return Optional.of(new XmlGranularPatch.Replacement(current.end() - 2, current.end(),
+        ">" + escaped + "</" + tag + ">"));
+    }
+    return LocalizedPropertyPatch.change(text, current.start(), current.end(), value.isBlank() ? "" : value);
   }
 
   /** Заголовок как пишет платформа: v8:LocalStringType с языком конфигурации; пусто - без заголовка. */

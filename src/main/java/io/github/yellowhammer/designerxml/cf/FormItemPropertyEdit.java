@@ -116,7 +116,7 @@ public final class FormItemPropertyEdit {
     if (change.commandSet != null) {
       String body = change.commandSet.designer(xml, current, item.type(), change);
       if (change.commandSet.excluded().isEmpty()) {
-        return current == null ? Optional.empty() : Optional.of(FormLocalizedProperty.remove(xml, current.start(), current.end()));
+        return current == null ? Optional.empty() : Optional.of(LocalizedPropertyPatch.remove(xml, current.start(), current.end()));
       }
       return Optional.of(current == null ? insertion(xml, item, body) : new XmlGranularPatch.Replacement(
           current.start(), current.end(), XmlGranularPatch.formatReplacementPreservingIndent(xml, current.start(), body)));
@@ -154,10 +154,10 @@ public final class FormItemPropertyEdit {
     }
     boolean localized = "localString".equals(spec.kind) || "formattedString".equals(spec.kind);
     if (localized && current != null) {
-      return FormLocalizedProperty.change(xml, current.start(), current.end(), change.value);
+      return LocalizedPropertyPatch.change(xml, current.start(), current.end(), change.value);
     }
     if (change.clearing() && (change.value == null || localized || appearance)) {
-      return current == null ? Optional.empty() : Optional.of(FormLocalizedProperty.remove(xml, current.start(), current.end()));
+      return current == null ? Optional.empty() : Optional.of(LocalizedPropertyPatch.remove(xml, current.start(), current.end()));
     }
     String elementXml = value == null ? elementXml(spec, name, change.value)
       : FormAppearance.element(xml, name, spec.kind, value);
