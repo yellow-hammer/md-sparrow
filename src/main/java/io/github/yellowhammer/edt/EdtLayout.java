@@ -130,26 +130,12 @@ public final class EdtLayout {
     if (name == null || name.isEmpty()) {
       return Optional.empty();
     }
-    if ("Subsystem".equals(objectType)) {
-      return subsystemMdo(sourceRoot, name);
-    }
     String directory = CfObjectPathResolver.subdirsByType().get(objectType);
     if (directory == null) {
       return Optional.empty();
     }
     Path file = sourceRoot.resolve(directory).resolve(name).resolve(name + ".mdo");
     return Files.isRegularFile(file) ? Optional.of(file) : Optional.empty();
-  }
-
-  /** Подсистема: вложенные лежат внутри родителя, поэтому ищутся по всему каталогу. */
-  private static Optional<Path> subsystemMdo(Path sourceRoot, String name) throws IOException {
-    Path root = sourceRoot.resolve("Subsystems");
-    if (!Files.isDirectory(root)) {
-      return Optional.empty();
-    }
-    try (Stream<Path> files = Files.walk(root)) {
-      return files.filter(path -> path.getFileName().toString().equals(name + ".mdo")).findFirst();
-    }
   }
 
   /**

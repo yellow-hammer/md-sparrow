@@ -69,6 +69,22 @@ class EdtProjectMetadataTreeTest {
   }
 
   @Test
+  void rootSubsystemNeverUsesNestedNamesake(@TempDir Path root) throws Exception {
+    var subsystems = source("main").groups().stream()
+        .flatMap(group -> group.subgroups().stream()).flatMap(group -> group.items().stream())
+        .filter(item -> item.objectType().equals("Subsystem")).toList();
+    var item = subsystems.getLast();
+    Path original = workspace.resolve(item.relativePath());
+    Path directory = root.resolve("Subsystems");
+    Path nested = directory.resolve(subsystems.getFirst().name()).resolve("Subsystems").resolve(item.name());
+    Files.copy(original, Files.createDirectories(nested).resolve(original.getFileName()));
+    assertThat(EdtLayout.objectMdo(root, item.objectType(), item.name())).isEmpty();
+    Path direct = Files.createDirectories(directory.resolve(item.name())).resolve(original.getFileName());
+    Files.copy(original, direct);
+    assertThat(EdtLayout.objectMdo(root, item.objectType(), item.name())).contains(direct);
+  }
+
+  @Test
   void формаОпределяетсяПоФайлам() {
     // Каталогов выгрузки конфигуратора в рабочей области нет: формат виден сам
     assertThat(tree.projectRoot()).isEqualTo(workspace.toAbsolutePath().normalize().toString());
