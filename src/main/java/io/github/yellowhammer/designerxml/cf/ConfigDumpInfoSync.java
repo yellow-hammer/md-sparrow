@@ -40,17 +40,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Приводит {@code ConfigDumpInfo.xml} в соответствие составу выгрузки.
+ * Явная сверка существующего {@code ConfigDumpInfo.xml} с составом выгрузки.
  *
- * <p>Служебный файл хранит версии объектов и нужен платформе при загрузке конфигурации из файлов.
- * Если добавить или удалить объект и не тронуть его, состав выгрузки и служебный файл расходятся.
- * Поэтому каждая мутация состава заканчивается сверкой: записи объектов, которых в составе больше
- * нет, убираются, для новых объектов записи добавляются.
- *
- * <p>Записи существующих объектов переносятся как есть, вместе с вложенными: их версии считает
- * платформа, и трогать их нельзя. У новой записи версия заполняется нулями: настоящее значение
- * платформа выводит из своего хранилища конфигурации, а не из XML, и придумывать его нельзя -
- * совпадение с настоящим означало бы, что платформа сочтёт новый объект уже загруженным.
+ * <p>Обычные операции редактирования оставляют снимок версий платформы без изменений.
+ * При явной сверке убираем устаревшие записи и добавляем недостающие. Версии существующих
+ * записей сохраняем, для новых записей до следующей выгрузки используем нули.
  */
 public final class ConfigDumpInfoSync {
 
@@ -76,6 +70,7 @@ public final class ConfigDumpInfoSync {
    * следующей выгрузке.
    *
    * @param cfRoot каталог выгрузки
+   * @throws IOException если не удалось прочитать выгрузку или записать файл версий
    */
   public static void sync(Path cfRoot) throws IOException {
     Path dumpInfo = cfRoot.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
@@ -120,26 +115,31 @@ public final class ConfigDumpInfoSync {
     }
     String body = empty ? "" : text.substring(start + CONFIG_VERSIONS_OPEN.length(), end);
     Map<String, String> blocks = topLevelBlocks(body);
+    // В выгрузке БСП платформа для некоторых объектов записывает только их формы.
+    // Добавление соседа не должно дописывать отсутствующую запись владельца.
+    Set<String> owners = new LinkedHashSet<>();
     String indent = detectIndent(body);
+    String eol = text.contains("\r\n") ? "\r\n" : "\n";
 
     StringBuilder rebuilt = new StringBuilder();
     for (Map.Entry<String, String> block : blocks.entrySet()) {
       if (keepsPlace(block.getKey(), declaredKeys)) {
-        rebuilt.append(indent).append(block.getValue().strip()).append('\n');
+        owners.add(ownerKey(block.getKey()));
+        rebuilt.append(indent).append(block.getValue().strip()).append(eol);
       }
     }
     for (String key : declaredKeys) {
-      if (blocks.containsKey(key)) {
+      if (owners.contains(key)) {
         continue;
       }
-      rebuilt.append(indent).append(newEntry(key, cfRoot)).append('\n');
+      newEntry(key, cfRoot).ifPresent(entry -> rebuilt.append(indent).append(entry).append(eol));
     }
 
     if (rebuilt.length() == 0) {
       return empty ? text : text.substring(0, start) + CONFIG_VERSIONS_EMPTY
         + text.substring(end + CONFIG_VERSIONS_CLOSE.length());
     }
-    String rendered = CONFIG_VERSIONS_OPEN + "\n" + rebuilt + closingIndent(indent) + CONFIG_VERSIONS_CLOSE;
+    String rendered = CONFIG_VERSIONS_OPEN + eol + rebuilt + closingIndent(indent) + CONFIG_VERSIONS_CLOSE;
     return empty
       ? text.replace(CONFIG_VERSIONS_EMPTY, rendered)
       : text.substring(0, start) + rendered + text.substring(end + CONFIG_VERSIONS_CLOSE.length());
@@ -228,11 +228,10 @@ public final class ConfigDumpInfoSync {
     return cursor;
   }
 
-  private static String newEntry(String key, Path cfRoot) throws IOException {
+  private static Optional<String> newEntry(String key, Path cfRoot) throws IOException {
     String[] parts = key.split("\\.", 2);
-    String id = objectUuid(cfRoot, parts[0], parts[1]).orElse("");
-    return "<Metadata name=\"" + key + "\" id=\"" + id
-      + "\" configVersion=\"" + UNKNOWN_CONFIG_VERSION + "\"/>";
+    return objectUuid(cfRoot, parts[0], parts[1]).map(id -> "<Metadata name=\"" + key + "\" id=\"" + id
+      + "\" configVersion=\"" + UNKNOWN_CONFIG_VERSION + "\"/>");
   }
 
   /** Идентификатор объекта берётся из его же файла: в служебном файле он должен быть тот же. */

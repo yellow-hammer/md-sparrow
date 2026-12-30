@@ -14,4 +14,4 @@
 ## Конфигурация
 
 - При добавлении объекта следуй порядку из [MdObjectAdd.writeNewObject](../../src/main/java/io/github/yellowhammer/designerxml/cf/MdObjectAdd.java). До записи файлов подготовь новый текст `Configuration.xml` через `ConfigurationChildObjectAppender.appended(configuration, type.configurationXmlTag(), name)`. Учитывай возможные префиксы пространств имён у элементов `Catalog`.
-- Запиши файлы объекта и замени `Configuration.xml` через `ConfigurationChildObjectAppender.replace`. Если запись или замена не удалась, откати создание файлов. После успешной замены вызови `ConfigDumpInfoSync.sync(cfRoot)`.
+- Запиши файлы объекта и замени `Configuration.xml` через `ConfigurationChildObjectAppender.replace`. Если запись или замена не удалась, откати создание файлов. При правках метаданных оставляй `ConfigDumpInfo.xml` без изменений. Это снимок версий последней выгрузки платформы.

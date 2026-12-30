@@ -138,8 +138,6 @@ public final class MdObjectAdd {
       created.rollback(e);
       throw e;
     }
-    // Состав изменился - служебный файл версий объектов не должен от него отставать
-    ConfigDumpInfoSync.sync(cfRoot);
   }
 
   /**

@@ -652,7 +652,7 @@
 - `Templates/<Имя>.xml` — описание по канону cf-dcs (`<Synonym/><Comment/>`, `TemplateType` = `DataCompositionSchema`); UUID детерминированные, как у остальных scaffold: та же правка того же владельца даёт те же идентификаторы;
 - `Templates/<Имя>/Ext/Template.xml` — байты эталона платформы (BOM, CRLF, табы, без перевода строки в конце): пустая схема с одним вариантом настроек `Основной`, объявления у его настроек - формата выгрузки;
 - строка `<Template>` в `ChildObjects` владельца — на место по порядку видов узлов модели формата; пустой `<ChildObjects/>` раскрывается;
-- общий макет (владелец — `Configuration.xml`): `CommonTemplates/<Имя>{.xml,/Ext/Template.xml}`, `<CommonTemplate>` в составе конфигурации по его порядку видов и синхронизация `ConfigDumpInfo.xml`;
+- общий макет (владелец — `Configuration.xml`): `CommonTemplates/<Имя>{.xml,/Ext/Template.xml}`, `<CommonTemplate>` в составе конфигурации по порядку видов;
 - `makeMain: true` — заполнить `MainDataCompositionSchema` владельца ссылкой `<Вид>.<ИмяВладельца>.Template.<Имя>`: существующий элемент заменяется на месте, отсутствующий встаёт по месту свойства в sequence формата. Допустим только у видов, имеющих это свойство (отчёт, внешний отчёт), иначе отказ.
 
 Проект 1С:EDT: блок `<templates uuid>` в `.mdo` владельца и `Templates/<Имя>/Template.dcs` с тем же эталоном, но без BOM; пустой синоним не пишется. Переводы строк `Template.dcs` - как у `.mdo`, рядом с которым он встаёт (у общего макета - как у `Configuration.mdo`). Общий макет — `src/CommonTemplates/<Имя>/<Имя>.mdo` с `Template.dcs` и ссылка в `Configuration.mdo`; `makeMain` — свойство `mainDataCompositionSchema` в `.mdo`.

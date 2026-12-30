@@ -25,10 +25,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.designerxml.Ssl31SubmodulePaths;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -79,6 +82,73 @@ class CfObjectContentMutationsTest {
   }
 
   @Test
+  void кавычкиВКомментарияхСохраняютсяКакВВыгрузке() throws Exception {
+    Path constants = Ssl31SubmodulePaths.configurationXml().getParent().resolve("Constants");
+    Path source = constants.resolve("ПараметрыАдминистрированияИБ.xml");
+    Path file = Files.copy(source, workspace.resolve(source.getFileName()));
+    var dto = MdObjectPropertiesEdit.readDto(file, VERSION);
+    String original = dto.comment;
+    assertThat(original).contains("\"");
+    dto.comment = dto.internalName;
+    MdObjectPropertiesEdit.writeDto(file, VERSION, dto);
+    dto = MdObjectPropertiesEdit.readDto(file, VERSION);
+    assertThat(dto.comment).isEqualTo(dto.internalName);
+    dto.comment = original;
+    MdObjectPropertiesEdit.writeDto(file, VERSION, dto);
+    assertThat(Files.readAllBytes(file)).isEqualTo(Files.readAllBytes(source));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "Catalog,Catalogs,_ДемоОрганизации,TabularSection.КонтактнаяИнформация",
+    "Document,Documents,_ДемоЗаказПокупателя,Attribute.Контрагент",
+    "Document,Documents,ТелефонныйЗвонок,Form.",
+    "ChartOfAccounts,ChartsOfAccounts,_ДемоОсновной,StandardAttribute.Code",
+    "Task,Tasks,ЗадачаИсполнителя,AddressingAttribute."
+  })
+  void обновляетСобственныеПутиИСохраняетЧужие(String kind, String folder, String name, String path) throws Exception {
+    Path designer = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cf", folder, name + ".xml");
+    Path edt = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", folder, name, name + ".mdo");
+    String ref = kind + "." + name;
+    for (Path file : List.of(designer, edt)) {
+      String original = Files.readString(file);
+      assertThat(original).contains(ref + "." + path);
+      String updated = ObjectSelfReferences.rename(original, kind, name, name + "Копия");
+      assertThat(updated).as(file.toString()).isEqualTo(original
+        .replaceAll("(" + kind + "(?:Ref|Object|RecordSet|RecordKey|List|Manager|Selection)?\\." + name + ")(?=[.<])",
+          "$1Копия"));
+    }
+  }
+
+  @Test
+  void ссылкиНаВладельцаСледуютЗаКопиейИПереименованием() throws Exception {
+    Path source = Ssl31SubmodulePaths.configurationXml().getParent().resolve("Catalogs/Валюты.xml");
+    String name = MetaDataObjectHeadReader.readObject(source).name();
+    Path catalog = CfLayout.catalogObjectXml(cf, name);
+    MdObjectAdd.add(configurationXml, name, VERSION, MdObjectAddType.CATALOG, null, false);
+    Files.copy(source, catalog, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    copyContent(source.resolveSibling(name).resolve("Forms"), content(name).resolve("Forms"));
+    Path list = content(name).resolve("Forms/ФормаСписка/Ext/Form.xml");
+    String table = MdObjectAddType.CATALOG.namePrefix() + "." + name;
+    String comment = "// ИЗ " + table;
+    String literal = "\"ИЗ " + table + "\"";
+    Files.writeString(list, Files.readString(list).replace("ВЫБРАТЬ", comment + "\nВЫБРАТЬ " + literal + " КАК Текст,"));
+    String copy = name + "Копия";
+    String renamed = name + "Новые";
+    CfMdObjectMutations.duplicate(configurationXml, catalog, "Catalog", name, copy);
+    CfMdObjectMutations.rename(configurationXml, CfLayout.catalogObjectXml(cf, copy), "Catalog", copy, renamed);
+
+    assertThat(Files.readString(catalog)).isEqualTo(Files.readString(source));
+    assertThat(Files.readString(CfLayout.catalogObjectXml(cf, renamed)))
+      .contains("Catalog." + renamed + ".Form.", "cfg:CatalogRef." + renamed, "Catalog." + renamed + ".EmptyRef")
+      .doesNotContain("Catalog." + name + ".");
+    assertThat(Files.readString(content(renamed).resolve("Forms/ФормаСписка/Ext/Form.xml")))
+      .contains("Catalog." + renamed + "<", "Справочник." + renamed + " КАК " + name, comment, literal);
+    assertThat(Files.readString(content(renamed).resolve("Forms/ФормаЭлемента/Ext/Form.xml")))
+      .contains("cfg:CatalogObject." + renamed + "<");
+  }
+
+  @Test
   void переименованиеОбновляетИменаПорождаемыхТипов() throws Exception {
     String oldName = "Заказы";
     String newName = "Продажи";
@@ -102,6 +172,28 @@ class CfObjectContentMutationsTest {
     assertThatThrownBy(() -> CfMdObjectMutations.rename(configurationXml, objectXml, "Catalog", "Заказы", "Продажи"))
       .isInstanceOf(IllegalArgumentException.class)
       .hasMessage("Справочник «Продажи» уже есть.");
+    assertThat(objectXml).exists();
+  }
+
+  @Test
+  void другойФайлИлиКонфигурацияНеМеняютсяПриОшибкеВПути() throws Exception {
+    var object = MetaDataObjectHeadReader.readObject(objectXml);
+    String other = MdObjectAdd.addWithNextAvailableName(configurationXml, VERSION, MdObjectAddType.CATALOG, null, false);
+    Path second = CfLayout.catalogObjectXml(cf, other);
+    Path foreign = workspace.resolve("other").resolve(cf.relativize(objectXml));
+    Files.createDirectories(foreign.getParent());
+    Files.copy(objectXml, foreign);
+    byte[] before = Files.readAllBytes(configurationXml);
+    for (Path wrong : List.of(second, foreign)) {
+      assertThatThrownBy(() -> CfMdObjectMutations.delete(configurationXml, wrong, object.type(), object.name()))
+        .isInstanceOf(IllegalArgumentException.class);
+      assertThat(wrong).exists();
+      assertThat(content(object.name())).isDirectory();
+    }
+    Files.copy(second, objectXml, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    assertThatThrownBy(() -> CfMdObjectMutations.delete(configurationXml, objectXml, object.type(), object.name()))
+      .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readAllBytes(configurationXml)).isEqualTo(before);
     assertThat(objectXml).exists();
   }
 

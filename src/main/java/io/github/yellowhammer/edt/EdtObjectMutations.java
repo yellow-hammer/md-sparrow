@@ -38,7 +38,9 @@ import java.util.stream.Stream;
 import javax.xml.stream.XMLStreamException;
 
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
+import io.github.yellowhammer.designerxml.cf.CfObjectPathResolver;
 import io.github.yellowhammer.designerxml.cf.DocumentJournalReferences;
+import io.github.yellowhammer.designerxml.cf.ObjectSelfReferences;
 import io.github.yellowhammer.designerxml.cf.UiLabels;
 import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
@@ -84,8 +86,7 @@ public final class EdtObjectMutations {
       String objectType,
       String oldName,
       String newName) throws IOException {
-    if (("ExternalDataSource".equals(objectType) || "Document".equals(objectType))
-        && objectMdo.getFileSystem() == FileSystems.getDefault()) {
+    if (objectMdo.getFileSystem() == FileSystems.getDefault()) {
       // Вне CLI объект и его ссылки тоже должны измениться вместе.
       try (WriteSession session = WriteSession.open()) {
         renameObject(session.path(configurationMdo), session.path(objectMdo), objectType, oldName, newName);
@@ -122,6 +123,7 @@ public final class EdtObjectMutations {
     Files.writeString(objectMdo, description, StandardCharsets.UTF_8);
     Files.move(objectMdo, objectDir.resolve(newName + ".mdo"));
     Files.move(objectDir, targetDir);
+    ObjectSelfReferences.renameInForms(targetDir, objectType, oldName, newName);
     Files.writeString(configurationMdo, configuration, StandardCharsets.UTF_8);
   }
 
@@ -169,6 +171,13 @@ public final class EdtObjectMutations {
       String objectType,
       String sourceName,
       String newName) throws IOException {
+    if (objectMdo.getFileSystem() == FileSystems.getDefault()) {
+      try (var session = WriteSession.open()) {
+        duplicate(session.path(configurationMdo), session.path(objectMdo), objectType, sourceName, newName);
+        session.publish();
+      }
+      return;
+    }
     requireNewName(newName);
     Located source = locate(configurationMdo, objectMdo, objectType, sourceName);
 
@@ -186,6 +195,7 @@ public final class EdtObjectMutations {
     Path copyMdo = targetDir.resolve(newName + ".mdo");
     Files.move(targetDir.resolve(sourceName + ".mdo"), copyMdo);
     Files.writeString(copyMdo, description, StandardCharsets.UTF_8);
+    ObjectSelfReferences.renameInForms(targetDir, objectType, sourceName, newName);
     Files.writeString(configurationMdo, configuration, StandardCharsets.UTF_8);
   }
 
@@ -268,6 +278,12 @@ public final class EdtObjectMutations {
       throw new IllegalArgumentException("Описание объекта " + name + " лежит в " + name + "/" + name
           + ".mdo, а не в " + objectMdo);
     }
+    String folder = CfObjectPathResolver.subdirsByType().get(objectType);
+    Path root = EdtObjectScaffold.sourceRoot(configurationMdo.toAbsolutePath().normalize());
+    if (folder == null || !root.resolve(folder).resolve(name).equals(directory.toAbsolutePath().normalize())) {
+      throw new IllegalArgumentException("Путь к объекту не соответствует конфигурации или виду: "
+          + objectType + "." + name);
+    }
     EdtObjectReader.EdtNode object = EdtObjectReader.read(objectMdo);
     if (!object.kind().equals(objectType) || !object.name().equals(name)) {
       throw new IllegalArgumentException("Файл описывает объект " + object.kind() + "." + object.name()
@@ -313,9 +329,7 @@ public final class EdtObjectMutations {
     }
     String named = xml.substring(0, region.start()) + "<name>" + escape(newName) + "</name>"
         + xml.substring(region.end());
-    Pattern token = Pattern.compile("(?<![\\p{L}\\p{N}_])(" + Pattern.quote(objectType) + "[\\p{L}\\p{N}]*\\.)"
-        + Pattern.quote(oldName) + "(?![\\p{L}\\p{N}_])");
-    return token.matcher(named).replaceAll(match -> match.group(1) + newName);
+    return ObjectSelfReferences.rename(named, objectType, oldName, newName);
   }
 
   /**
@@ -346,7 +360,7 @@ public final class EdtObjectMutations {
       String element = xml.substring(region.start(), region.end());
       int open = element.indexOf('>');
       int close = element.lastIndexOf("</");
-      if (open >= 0 && close > open && element.substring(open + 1, close).trim().equals(wanted)) {
+      if (open >= 0 && close > open && element.substring(open + 1, close).trim().equalsIgnoreCase(wanted)) {
         return region;
       }
     }

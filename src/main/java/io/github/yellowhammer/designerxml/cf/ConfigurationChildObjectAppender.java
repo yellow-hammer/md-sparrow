@@ -56,8 +56,6 @@ final class ConfigurationChildObjectAppender {
   static void append(Path configurationXml, String xmlTag, String objectName) throws IOException {
     String content = new String(Files.readAllBytes(configurationXml), StandardCharsets.UTF_8);
     replace(configurationXml, appended(content, xmlTag, objectName));
-    // Состав изменился - служебный файл версий объектов не должен от него отставать.
-    ConfigDumpInfoSync.sync(configurationXml.getParent());
   }
 
   /**
@@ -84,7 +82,7 @@ final class ConfigurationChildObjectAppender {
 
   /**
    * Заменяет {@code Configuration.xml} новым текстом целиком, через временный файл рядом: файл не
-   * остаётся записанным наполовину. {@code ConfigDumpInfo.xml} не сверяется.
+   * остаётся записанным наполовину.
    */
   static void replace(Path configurationXml, String newContent) throws IOException {
     Path parent = configurationXml.getParent();
@@ -304,7 +302,7 @@ final class ConfigurationChildObjectAppender {
   private static boolean childRegionContainsTagEntry(String childRegion, String xmlTag, String objectName) {
     String q = Pattern.quote(objectName);
     String tq = Pattern.quote(xmlTag);
-    Pattern p = Pattern.compile("<(?:[\\w.-]+:)?" + tq + ">\\s*" + q + "\\s*</(?:[\\w.-]+:)?" + tq + ">");
+    Pattern p = Pattern.compile("<(?:[\\w.-]+:)?" + tq + ">\\s*(?iu:" + q + ")\\s*</(?:[\\w.-]+:)?" + tq + ">");
     return p.matcher(childRegion).find();
   }
 

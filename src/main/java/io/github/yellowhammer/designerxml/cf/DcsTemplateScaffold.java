@@ -186,8 +186,6 @@ public final class DcsTemplateScaffold {
     Files.createDirectories(content.getParent());
     Files.write(content, templateContent(version));
     ConfigurationChildObjectAppender.replace(configurationXml, updated);
-    // Служебный файл версий объектов следует за составом
-    ConfigDumpInfoSync.sync(cfRoot);
   }
 
   private static void removeCommonTemplate(Path configurationXml, String name) throws IOException {
