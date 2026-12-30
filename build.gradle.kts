@@ -275,7 +275,7 @@ dependencies {
     implementation("org.eclipse.emf:org.eclipse.emf.ecore.xmi:2.41.0")
     implementation("org.eclipse.emf:org.eclipse.emf.common:2.47.0")
 
-    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testImplementation("org.assertj:assertj-core:3.27.7")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
