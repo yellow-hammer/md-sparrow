@@ -58,7 +58,7 @@ import java.util.stream.Collectors;
  * табличной части - имя стандартного реквизита табличной части. Эти имена - в {@link #RESERVED} и
  * {@link #TABULAR_RESERVED}.
  */
-final class ChildNodeNames {
+public final class ChildNodeNames {
 
   private static final String CHILD_OBJECTS = "ChildObjects";
   private static final String PROPERTIES = "Properties";
@@ -161,8 +161,35 @@ final class ChildNodeNames {
    * @throws IllegalArgumentException если имя занято
    */
   static void ensureFree(String xml, String ownerLocal, String kind, String name, String keep, String label) {
+    ensureFree(ownerLocal, kind, name, keep, label, rootNodes(xml, ownerLocal));
+  }
+
+  /**
+   * Проверяет имя узла по составу владельца в проекте 1C:EDT.
+   *
+   * @param owner вид объекта в выгрузке
+   * @param kind вид узла в выгрузке
+   * @param name новое имя
+   * @param keep прежнее имя при переименовании или null
+   * @param siblings имена соседних узлов по видам в выгрузке
+   * @param tabular принадлежит ли реквизит табличной части
+   * @throws IllegalArgumentException если имя недопустимо или занято
+   */
+  public static void check(String owner, String kind, String name, String keep, Map<String, List<String>> siblings,
+                           boolean tabular) {
+    if (tabular) {
+      checkTabular(owner, name, keep, siblings.getOrDefault(ATTRIBUTE, List.of()));
+      return;
+    }
+    List<Node> nodes = new ArrayList<>();
+    siblings.forEach((type, names) -> names.forEach(value -> nodes.add(new Node(type, value, List.of()))));
+    ensureFree(owner, kind, name, keep, "Узел", nodes);
+  }
+
+  private static void ensureFree(String ownerLocal, String kind, String name, String keep, String label, List<Node> nodes) {
+    checkIdentifier(name);
     boolean field = FIELDS.containsKey(kind) && !ownerLocal.startsWith(EXTERNAL);
-    for (Node node : rootNodes(xml, ownerLocal)) {
+    for (Node node : nodes) {
       if (!node.name().equalsIgnoreCase(name)) {
         continue;
       }
@@ -198,14 +225,26 @@ final class ChildNodeNames {
     String name,
     String keep
   ) {
-    for (Node section : rootNodes(xml, ownerLocal)) {
-      if (!section.kind().equals(TABULAR_SECTION) || !section.name().equals(tabularSection)) {
-        continue;
-      }
-      for (Node node : section.children()) {
-        if (node.kind().equals(ATTRIBUTE) && node.name().equalsIgnoreCase(name) && !node.name().equals(keep)) {
-          throw new IllegalArgumentException("Реквизит ТЧ уже существует: " + node.name());
-        }
+    var attributes = rootNodes(xml, ownerLocal).stream()
+      .filter(node -> node.kind().equals(TABULAR_SECTION) && node.name().equals(tabularSection))
+      .flatMap(node -> node.children().stream()).filter(node -> node.kind().equals(ATTRIBUTE))
+      .map(Node::name).toList();
+    checkTabular(ownerLocal, name, keep, attributes);
+  }
+
+  private static void checkIdentifier(String name) {
+    try {
+      CatalogNameConstraints.check(name);
+    } catch (IllegalArgumentException error) {
+      throw new IllegalArgumentException("Недопустимое имя узла: " + name, error);
+    }
+  }
+
+  private static void checkTabular(String ownerLocal, String name, String keep, List<String> attributes) {
+    checkIdentifier(name);
+    for (String existing : attributes) {
+      if (existing.equalsIgnoreCase(name) && !existing.equals(keep)) {
+        throw new IllegalArgumentException("Реквизит ТЧ уже существует: " + existing);
       }
     }
     String key = upperName(name);

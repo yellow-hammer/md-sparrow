@@ -266,6 +266,73 @@ class EdtChildMutationsTest {
         .containsExactly("Дата", "Организация");
   }
 
+  private Path newCatalog() throws Exception {
+    var kind = MdObjectAddType.CATALOG;
+    Path configuration = EdtConfigurationScaffold.create(workDir.resolve("edt"), null,
+        kind.namePrefix(), null, null, null, SchemaVersion.V2_20, model);
+    String name = EdtObjectScaffold.addWithNextAvailableName(configuration, model, kind);
+    return EdtLayout.objectMdo(configuration.getParent().getParent(), kind.configurationXmlTag(), name).orElseThrow();
+  }
+
+  @Test
+  void добавлениеИУдалениеРеквизитаНеОставляютОбъявленийИПустыхСвойств() throws Exception {
+    Path file = newCatalog();
+    String name = EdtObjectReader.read(file).name();
+    byte[] before = Files.readAllBytes(file);
+    EdtChildMutations.add(file, model, "attributes", name);
+    byte[] one = Files.readAllBytes(file);
+    EdtChildMutations.add(file, model, "attributes", name + "2");
+    EdtChildMutations.delete(file, null, null, "attributes", name + "2");
+    assertThat(Files.readAllBytes(file)).isEqualTo(one);
+    EdtChildMutations.delete(file, null, null, "attributes", name);
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
+
+    var dto = EdtObjectProperties.readDto(file, model);
+    dto.comment = name;
+    EdtObjectWriter.writeDto(file, dto, model);
+    dto = EdtObjectProperties.readDto(file, model);
+    assertThat(dto.comment).isEqualTo(name);
+    dto.comment = "";
+    EdtObjectWriter.writeDto(file, dto, model);
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
+  }
+
+  @Test
+  void конфликтИмениИПовторВПорядкеНеМеняютФайл() throws Exception {
+    Path file = newCatalog();
+    String name = EdtObjectReader.read(file).name();
+    EdtChildMutations.add(file, model, "attributes", name);
+    EdtChildMutations.add(file, model, "attributes", name + "2");
+    byte[] before = Files.readAllBytes(file);
+    String upper = name.toUpperCase(java.util.Locale.ROOT);
+    assertThatThrownBy(() -> EdtChildMutations.add(file, model, "tabularSections", upper))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> EdtChildMutations.duplicate(file, null, null, "attributes", name, upper))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> EdtChildMutations.rename(file, null, null, "attributes", name + "2", upper))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> EdtChildMutations.reorder(file, null, null, "attributes", List.of(name, name, name + "2")))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
+    EdtChildMutations.rename(file, null, null, "attributes", name, upper);
+    assertThat(attributesOf(file)).containsExactly(upper, name + "2");
+  }
+
+  @Test
+  void записьСвойствНеИгнорируетПодменуРеквизитаТабличнойЧасти() throws Exception {
+    Path file = newCatalog();
+    String name = EdtObjectReader.read(file).name();
+    EdtChildMutations.add(file, model, "tabularSections", name);
+    EdtChildMutations.addNested(file, model, "tabularSections", name, "attributes", name);
+    var dto = EdtObjectProperties.readDto(file, model);
+    dto.tabularSections.getFirst().attributes.getFirst().name += "2";
+    dto.comment = name;
+    byte[] before = Files.readAllBytes(file);
+    assertThatThrownBy(() -> EdtObjectWriter.writeDto(file, dto, model))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
+  }
+
   @Test
   void повторноеИмяОтклоняется() throws Exception {
     Path file = copyOf("Catalogs/Валюты/Валюты.mdo");

@@ -40,6 +40,7 @@ import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EStructuralFeature;
 
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
+import io.github.yellowhammer.designerxml.cf.ChildNodeNames;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.DocumentJournalReferences;
 import io.github.yellowhammer.designerxml.staging.WriteSession;
@@ -114,9 +115,7 @@ public final class EdtChildMutations {
     editAll(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       List<Region> siblings = children(xml, parent, feature);
-      if (EdtObjectRegions.names(xml, siblings).contains(name)) {
-        throw new IllegalArgumentException("Узел уже есть: " + name);
-      }
+      checkName(xml, owner, ownerName, feature, name, null);
 
       // Класс узла записан не в файле, а в схеме владельца: у табличной части
       // справочника это CatalogTabularSection, а её реквизит - свой класс
@@ -173,9 +172,7 @@ public final class EdtChildMutations {
     edit(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       Region node = requireChild(xml, parent, feature, oldName);
-      if (EdtObjectRegions.names(xml, children(xml, parent, feature)).contains(newName)) {
-        throw new IllegalArgumentException("Узел уже есть: " + newName);
-      }
+      checkName(xml, owner, ownerName, feature, newName, oldName);
       Region name = EdtObjectRegions.nameRegion(xml, node);
       if (!name.found()) {
         throw new IllegalArgumentException("У узла нет имени: " + oldName);
@@ -202,13 +199,32 @@ public final class EdtChildMutations {
     if (owner == null && "attributes".equals(feature)) {
       DocumentJournalReferences.ensureUnused(objectMdo, name);
     }
-    edit(objectMdo, xml -> {
+    editAll(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       Region node = requireChild(xml, parent, feature, name);
       // Узел вырезается целыми строками, вместе со своим отступом
       int start = EdtObjectRegions.lineStart(xml, node.start());
       int end = lineEnd(xml, node.end());
-      return new Edit(start, end, "");
+      List<Edit> edits = new ArrayList<>();
+      edits.add(new Edit(start, end, ""));
+      // Убираем только объявления из эталона удалённого узла, если ушла последняя ссылка.
+      Matcher root = ROOT_TAG.matcher(xml);
+      if (root.find()) {
+        String removed = xml.substring(start, end);
+        String remaining = xml.substring(0, start) + xml.substring(end);
+        Matcher attributes = ATTRIBUTE.matcher(xml).region(root.start(2), root.end(2));
+        while (attributes.find()) {
+          String key = attributes.group(1);
+          if (key.startsWith(XMLNS)) {
+            String prefix = key.substring(XMLNS.length());
+            if (attributes.group(2).equals(NAMESPACES.get(prefix)) && removed.contains(prefix + ":")
+                && !remaining.contains(prefix + ":")) {
+              edits.add(new Edit(attributes.start(), attributes.end(), ""));
+            }
+          }
+        }
+      }
+      return edits;
     });
   }
 
@@ -306,10 +322,7 @@ public final class EdtChildMutations {
     requireName(newName);
     edit(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
-      List<Region> siblings = children(xml, parent, feature);
-      if (EdtObjectRegions.names(xml, siblings).contains(newName)) {
-        throw new IllegalArgumentException("Узел уже есть: " + newName);
-      }
+      checkName(xml, owner, ownerName, feature, newName, null);
       Region source = requireChild(xml, parent, feature, sourceName);
       Region name = EdtObjectRegions.nameRegion(xml, source);
 
@@ -349,7 +362,8 @@ public final class EdtChildMutations {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       List<Region> nodes = children(xml, parent, feature);
       List<String> names = EdtObjectRegions.names(xml, nodes);
-      if (!new java.util.TreeSet<>(names).equals(new java.util.TreeSet<>(order))) {
+      if (order == null || nodes.size() != order.size() || names.size() != nodes.size()
+          || new java.util.HashSet<>(order).size() != order.size() || !order.containsAll(names)) {
         throw new IllegalArgumentException("Порядок задан не для всех узлов: " + feature);
       }
 
@@ -566,6 +580,26 @@ public final class EdtChildMutations {
 
   private static String eol(String xml) {
     return xml.contains("\r\n") ? "\r\n" : "\n";
+  }
+
+  private static void checkName(String xml, String owner, String ownerName, String feature, String name, String keep)
+      throws IOException {
+    var root = EdtObjectReader.parse(xml);
+    var parent = owner == null ? root : root.list(owner).stream()
+        .filter(node -> ownerName.equals(node.name())).findFirst().orElseThrow();
+    var siblings = new java.util.LinkedHashMap<String, List<String>>();
+    String kind = null;
+    for (var entry : EdtExtensionFeatures.DESIGNER_CONTAINERS.entrySet()) {
+      if (entry.getValue().equals(feature)) {
+        kind = entry.getKey();
+      }
+      siblings.put(entry.getKey(), parent.list(entry.getValue()).stream().map(EdtObjectReader.EdtNode::name).toList());
+    }
+    if (kind == null) {
+      kind = feature;
+      siblings.put(feature, parent.list(feature).stream().map(EdtObjectReader.EdtNode::name).toList());
+    }
+    ChildNodeNames.check(root.kind(), kind, name, keep, siblings, "tabularSections".equals(owner));
   }
 
   private static void requireName(String name) {

@@ -477,8 +477,10 @@ public final class EdtObjectWriter {
     }
 
     // У табличной части свои реквизиты, и правятся они так же
-    if (wanted.attributes != null && written.attributes != null
-        && names(wanted.attributes).equals(names(written.attributes))) {
+    if (wanted.attributes != null) {
+      if (written.attributes == null || !names(wanted.attributes).equals(names(written.attributes))) {
+        throw new IllegalArgumentException("Состав табличной части правится своими командами: " + written.name);
+      }
       String attributeClass = classOfNode(model, nodeClass, "attributes");
       for (int index = 0; index < wanted.attributes.size(); index++) {
         NodeRef nested = new NodeRef("attributes", written.attributes.get(index).name, ref);
@@ -774,7 +776,8 @@ public final class EdtObjectWriter {
     }
     EdtObjectRegions.Region region = first(regions);
     if (region.found()) {
-      if (change.node() == null && "picture".equals(change.name()) && change.value().isEmpty()) {
+      if (("comment".equals(change.name()) || change.node() == null && "picture".equals(change.name()))
+          && change.value().isEmpty()) {
         return removeElement(xml, region);
       }
       return new Edit(region.start(), region.end(), element(xml, change, indent(xml, region.start()), model));
