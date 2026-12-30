@@ -2325,9 +2325,31 @@ public final class DcsSettingsEdit {
       xml.append("<dcsset:appearance/>");
     } else {
       xml.append("<dcsset:appearance>");
-      for (Map<String, Object> sub : appearance) {
-        String marker = appearanceCarry == null ? null : appearanceCarry.markerOrNull(sub);
-        xml.append(marker != null ? marker : appearanceParameterXml(sub, appearanceCarry));
+      // Сначала закрепляем неизменённые параметры, даже если они идут после изменённых тёзок.
+      String[] parts = new String[appearance.size()];
+      if (appearanceCarry != null) {
+        for (int i = 0; i < appearance.size(); i++) {
+          parts[i] = appearanceCarry.markerOrNull(appearance.get(i));
+        }
+        // При смене флага use значение осталось прежним. Закрепляем его до правок текста.
+        for (int i = 0; i < appearance.size(); i++) {
+          if (parts[i] != null) {
+            continue;
+          }
+          var parameter = appearance.get(i);
+          String[] markers = appearanceCarry.valueMarkers(parameter, true);
+          if (markers != null) {
+            parts[i] = appearanceParameterXml(parameter, markers);
+          }
+        }
+      }
+      for (int i = 0; i < appearance.size(); i++) {
+        if (parts[i] == null) {
+          var parameter = appearance.get(i);
+          String[] markers = appearanceCarry == null ? null : appearanceCarry.valueMarkers(parameter, false);
+          parts[i] = appearanceParameterXml(parameter, markers);
+        }
+        xml.append(parts[i]);
       }
       xml.append("</dcsset:appearance>");
     }
@@ -2368,10 +2390,9 @@ public final class DcsSettingsEdit {
    * имя, {@code value} массивом по белому списку записи ({@code xsi:nil} без значения) и хвост.
    * Под-параметры только для чтения: неизменённый элемент переносит {@link CarriedBytes}.
    *
-   * @param carry перенос байтов значений, равных прочитанным у параметра с тем же именем;
-   *     {@code null} у нового элемента
+   * @param markers маркеры переноса исходных значений или {@code null} у нового параметра
    */
-  private static String appearanceParameterXml(Map<String, Object> item, CarriedBytes carry) {
+  private static String appearanceParameterXml(Map<String, Object> item, String[] markers) {
     for (String key : item.keySet()) {
       if (!PARAMETER_ITEM_PROPS.contains(key)) {
         throw new IllegalArgumentException("Неизвестное свойство значения параметра оформления: " + key);
@@ -2400,9 +2421,7 @@ public final class DcsSettingsEdit {
           "Поле value значения параметра оформления должно быть непустым массивом значений Value.");
       }
       for (int i = 0; i < values.size(); i++) {
-        Object entry = values.get(i);
-        String marker = carry == null ? null : carry.valueMarkerOrNull(parameter, i, entry);
-        xml.append(marker != null ? marker : valueXml("dcscor:value", entry, false));
+        xml.append(markers != null && markers[i] != null ? markers[i] : valueXml("dcscor:value", values.get(i), false));
       }
     }
     return xml.append(settingsTailXml(item)).append("</dcscor:item>").toString();
@@ -2484,27 +2503,68 @@ public final class DcsSettingsEdit {
     }
 
     /**
-     * Переносит значение по имени параметра и номеру, сохраняя остальные переводы при правке текста.
+     * Все значения берём из одного параметра. Среди одноимённых сначала ищем совпадающие
+     * значения, чтобы при перестановке не перенести перевод от соседнего параметра.
+     *
+     * @param exactOnly разрешает перенос только при совпадении всего набора значений
      */
-    String valueMarkerOrNull(String parameter, int index, Object requested) {
+    String[] valueMarkers(Map<String, Object> item, boolean exactOnly) {
+      if (!(item.get("parameter") instanceof String parameter) || !(item.get("value") instanceof List<?> requested)) {
+        return null;
+      }
+      String[] markers = null;
+      int selected = -1;
+      int bestMatches = -1;
       for (int i = 0; i < parameters.size(); i++) {
         if (used[i] || !parameter.equals(parameters.get(i))) {
           continue;
         }
         var values = parameterValues.get(i);
-        if (index >= values.size() || values.get(index).span() == null) {
-          return null;
+        if (exactOnly && values.size() != requested.size()) {
+          continue;
         }
-        var value = values.get(index);
-        String fragment = preservedValue(text, value.node(), value.dto(), requested);
-        if (fragment == null) {
-          return null;
+        int matches = 0;
+        boolean reusable = false;
+        String[] fragments = new String[requested.size()];
+        for (int j = 0; j < Math.min(values.size(), requested.size()); j++) {
+          var value = values.get(j);
+          if (value.span() == null) {
+            continue;
+          }
+          boolean same = normalized(value.dto()).equals(normalized(requested.get(j)));
+          if (exactOnly && !same) {
+            break;
+          }
+          String fragment = preservedValue(text, value.node(), value.dto(), requested.get(j));
+          if (fragment == null) {
+            continue;
+          }
+          reusable = true;
+          if (same) {
+            matches++;
+          }
+          fragments[j] = text.substring(value.span()[0], value.node().start()) + fragment
+            + text.substring(value.node().end(), value.span()[1]);
         }
-        blocks.add(text.substring(value.span()[0], value.node().start()) + fragment
-          + text.substring(value.node().end(), value.span()[1]));
-        return "<" + CARRIED_MARKER + (blocks.size() - 1) + "/>";
+        if (reusable && matches > bestMatches && (!exactOnly || matches == requested.size())) {
+          selected = i;
+          bestMatches = matches;
+          markers = fragments;
+          if (matches == requested.size()) {
+            break;
+          }
+        }
       }
-      return null;
+      if (selected >= 0) {
+        used[selected] = true;
+        for (int i = 0; i < markers.length; i++) {
+          if (markers[i] != null) {
+            blocks.add(markers[i]);
+            markers[i] = "<" + CARRIED_MARKER + (blocks.size() - 1) + "/>";
+          }
+        }
+      }
+      return markers;
     }
   }
 
