@@ -219,6 +219,56 @@ class SubsystemCommandInterfaceFileTest {
     assertThat(after.visibility.subList(1, after.visibility.size())).allSatisfy(entry -> assertThat(entry.roles).isEmpty());
   }
 
+  private Path copySubsystem() throws Exception {
+    Path source = Ssl31SubmodulePaths.projectRoot().resolve("src/cf/Subsystems/_ДемоАнкетирование.xml");
+    Path owner = Files.copy(source, tempDir.resolve(source.getFileName()));
+    Path file = SubsystemCommandInterfaceFile.interfacePath(owner);
+    Files.createDirectories(file.getParent());
+    Files.copy(SubsystemCommandInterfaceFile.interfacePath(source), file);
+    return owner;
+  }
+
+  @Test
+  void compactInterfaceKeepsAdjacentSections() throws Exception {
+    Path owner = copySubsystem();
+    Path file = SubsystemCommandInterfaceFile.interfacePath(owner);
+    String compact = Files.readString(file).replaceAll(">\\s+<", "><");
+    Files.writeString(file, compact);
+    var before = SubsystemCommandInterfaceFile.read(owner);
+    assertThat(before.visibility).isNotEmpty();
+    assertThat(before.placement).isNotEmpty();
+    var timestamp = java.nio.file.attribute.FileTime.fromMillis(1500000000000L);
+    Files.setLastModifiedTime(file, timestamp);
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, before.visibility);
+    assertThat(Files.getLastModifiedTime(file)).isEqualTo(timestamp);
+    assertThat(Files.readString(file)).isEqualTo(compact);
+
+    var visibility = XmlTextRegions.parse(compact).child("CommandsVisibility");
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, List.of());
+    assertThat(Files.readString(file)).isEqualTo(compact.substring(0, visibility.start) + compact.substring(visibility.end));
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, before.visibility);
+    assertThat(SubsystemCommandInterfaceFile.read(owner)).usingRecursiveComparison().isEqualTo(before);
+  }
+
+  @Test
+  void resetDoesNotLeaveEmptyInterface() throws Exception {
+    Path owner = copySubsystem();
+    Path file = SubsystemCommandInterfaceFile.interfacePath(owner);
+    var visibility = SubsystemCommandInterfaceFile.read(owner).visibility;
+    Files.delete(file);
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, List.of());
+    assertThat(file).doesNotExist();
+
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, visibility);
+    String xml = Files.readString(file);
+    var root = XmlTextRegions.parse(xml);
+    Files.writeString(file, xml.substring(0, root.openEnd - 1) + "/>" + xml.substring(root.end));
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, visibility);
+    assertThat(Files.readString(file)).isEqualTo(xml);
+    SubsystemCommandInterfaceFile.writeVisibility(owner, SchemaVersion.V2_20, List.of());
+    assertThat(file).doesNotExist();
+  }
+
   @Test
   void writeCreatesFileWhenMissing() throws Exception {
     Path subsystemXml = tempDir.resolve("Новая.xml");

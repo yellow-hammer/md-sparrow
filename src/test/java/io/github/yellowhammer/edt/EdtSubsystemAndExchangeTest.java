@@ -22,6 +22,7 @@
 package io.github.yellowhammer.edt;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -112,6 +113,61 @@ class EdtSubsystemAndExchangeTest {
     assertThat(commands(after.placement)).isEqualTo(commands(before.placement));
     assertThat(commands(after.order)).isEqualTo(commands(before.order));
     assertThat(after.subsystemsOrder).isEqualTo(before.subsystemsOrder);
+  }
+
+  @Test
+  void правкаВидимостиНеПереписываетДругиеСекции() throws Exception {
+    Path owner = copySubsystem();
+    Path file = EdtSubsystemCommandInterface.interfacePath(owner);
+    String xml = Files.readString(file);
+    int order = xml.indexOf("<commandsOrder>");
+    assertThat(order).isPositive();
+    String tail = xml.substring(order).replaceAll(">\\s+<", "><");
+    String original = "\uFEFF" + xml.substring(0, order) + tail;
+    Files.writeString(file, original);
+    var dto = EdtSubsystemCommandInterface.read(owner);
+    EdtSubsystemCommandInterface.write(owner, dto);
+    assertThat(Files.readString(file)).isEqualTo(original);
+
+    dto.visibility.clear();
+    EdtSubsystemCommandInterface.write(owner, dto);
+    assertThat(Files.readString(file)).startsWith("\uFEFF").endsWith(tail);
+    assertThat(EdtSubsystemCommandInterface.read(owner)).usingRecursiveComparison().isEqualTo(dto);
+  }
+
+  @Test
+  void сбросПоследнейНастройкиУдаляетФайл() throws Exception {
+    Path owner = copySubsystem();
+    Path file = EdtSubsystemCommandInterface.interfacePath(owner);
+    var dto = new SubsystemCommandInterfaceFile.Dto();
+    var visibility = EdtSubsystemCommandInterface.read(owner).visibility;
+    Files.delete(file);
+    EdtSubsystemCommandInterface.write(owner, dto);
+    assertThat(file).doesNotExist();
+    dto.visibility = visibility;
+    EdtSubsystemCommandInterface.write(owner, dto);
+    assertThat(Files.readString(file).contains("\r\n")).isEqualTo(Files.readString(owner).contains("\r\n"));
+    assertThat(EdtSubsystemCommandInterface.read(owner)).usingRecursiveComparison().isEqualTo(dto);
+    dto.visibility.clear();
+    EdtSubsystemCommandInterface.write(owner, dto);
+    assertThat(file).doesNotExist();
+  }
+
+  @Test
+  void отдельныйПорядокГруппНеПоддерживаетсяВEdt() throws Exception {
+    Path owner = copySubsystem();
+    Path file = EdtSubsystemCommandInterface.interfacePath(owner);
+    byte[] before = Files.readAllBytes(file);
+    var dto = EdtSubsystemCommandInterface.read(owner);
+    dto.groupsOrder = SubsystemCommandInterfaceFile.read(designerCf.resolve("Subsystems/_ДемоАнкетирование.xml")).groupsOrder;
+    assertThat(dto.groupsOrder).isNotEmpty();
+    EdtSubsystemCommandInterface.write(owner, dto);
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
+
+    dto.order.clear();
+    assertThatThrownBy(() -> EdtSubsystemCommandInterface.write(owner, dto))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("1C:EDT");
+    assertThat(Files.readAllBytes(file)).isEqualTo(before);
   }
 
   @Test
