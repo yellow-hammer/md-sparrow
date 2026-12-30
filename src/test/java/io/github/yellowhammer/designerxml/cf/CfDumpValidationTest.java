@@ -291,30 +291,44 @@ class CfDumpValidationTest {
   }
 
   @Test
-  void версияConfigDumpInfoОтличаетсяОтКонфигурации() throws IOException {
+  void версияПредыдущейВыгрузкиНеВлияетНаПроверку() throws IOException {
     ConfigDumpInfoXml.write(cf, SchemaVersion.V2_19);
 
-    assertThat(CfDumpValidation.validate(cf))
-      .singleElement()
-      .extracting(CfDumpFinding::kind).isEqualTo(CfDumpValidation.KIND_DUMP_INFO_VERSION);
+    assertThat(CfDumpValidation.validate(cf)).isEmpty();
   }
 
   @Test
-  void вConfigDumpInfoЗаписанОбъектКоторогоНет() throws IOException {
+  void послеПереименованияИУдаленияСнимокМожетСодержатьСтароеИмя() throws Exception {
+    String name = MdObjectAdd.addWithNextAvailableName(configurationXml, VERSION, MdObjectAddType.CATALOG, null, false);
+    String tag = MdObjectAddType.CATALOG.configurationXmlTag();
     ConfigDumpInfoXml.write(cf, VERSION);
-    Path dumpInfo = cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
-    Files.writeString(
-      dumpInfo,
-      Files.readString(dumpInfo, StandardCharsets.UTF_8)
-        .replace("<ConfigVersions/>", "<ConfigVersions><Metadata name=\"Catalog.Удалённый\" id=\"x\"/></ConfigVersions>"),
-      StandardCharsets.UTF_8);
+    ConfigDumpInfoSync.sync(cf);
+    Path info = cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
+    byte[] before = Files.readAllBytes(info);
+    assertThat(Files.readString(info)).contains(tag + "." + name);
 
-    assertThat(CfDumpValidation.validate(cf))
-      .singleElement()
-      .satisfies(finding -> {
-        assertThat(finding.kind()).isEqualTo(CfDumpValidation.KIND_DUMP_INFO_EXTRA);
-        assertThat(finding.objectName()).isEqualTo("Удалённый");
-      });
+    String renamed = name + "НовоеИмя";
+    CfMdObjectMutations.rename(configurationXml, CfLayout.catalogObjectXml(cf, name), tag, name, renamed);
+    assertThat(CfDumpValidation.validate(cf)).isEmpty();
+    assertThat(Files.readAllBytes(info)).isEqualTo(before);
+
+    ConfigDumpInfoSync.sync(cf);
+    assertThat(Files.readString(info)).contains(tag + "." + renamed);
+    CfMdObjectMutations.delete(configurationXml, CfLayout.catalogObjectXml(cf, renamed), tag, renamed);
+    assertThat(CfDumpValidation.validate(cf)).isEmpty();
+  }
+
+  @Test
+  void нечитаемыйСнимокНеМешаетНайтиОтсутствующийОбъект() throws Exception {
+    String name = MdObjectAdd.addWithNextAvailableName(configurationXml, VERSION, MdObjectAddType.CATALOG, null, false);
+    Files.delete(CfLayout.catalogObjectXml(cf, name));
+    // Если проверка попытается прочитать файл как UTF-8, она завершится ошибкой декодирования.
+    Files.write(cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML), new byte[] {(byte) 0xff});
+
+    assertThat(CfDumpValidation.validate(cf)).singleElement().satisfies(finding -> {
+      assertThat(finding.kind()).isEqualTo(CfDumpValidation.KIND_MISSING_FILE);
+      assertThat(finding.objectName()).isEqualTo(name);
+    });
   }
 
   private void replaceInConfiguration(String from, String to) throws IOException {

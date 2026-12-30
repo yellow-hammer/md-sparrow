@@ -81,7 +81,12 @@ public final class EdtFormContent {
    */
   public static FormContentDto read(Path formFile, EdtModel model) throws IOException {
     EdtOrdinaryForms.refuse(formFile);
-    return read(EdtObjectReader.read(formFile), model);
+    FormContentDto dto = read(EdtObjectReader.read(formFile), model);
+    EdtNode base = EdtAdoptedForms.readBase(formFile);
+    if (base != null) {
+      dto.markBorrowed(read(base, model));
+    }
+    return dto;
   }
 
   /**

@@ -151,8 +151,9 @@ class EdtLanguageTest {
 
     Path named = project.resolve("src/Catalogs/Waren/Waren.mdo");
     assertThat(EdtObjectProperties.readDto(named, model).synonym).isEqualTo("Warenkatalog");
-    // Представления объекта остаются как в эталоне: меняется только синоним
-    assertThat(Files.readString(named, StandardCharsets.UTF_8)).contains("<value>Waren</value>");
+    assertThat(Files.readString(named, StandardCharsets.UTF_8))
+        .contains("<key>de</key>", "<value>Warenkatalog</value>")
+        .doesNotContain("<value>Waren</value>", "<objectPresentation>", "<listPresentation>");
     Path empty = project.resolve("src/Catalogs/Lager/Lager.mdo");
     assertThat(synonymBlocks(Files.readString(empty, StandardCharsets.UTF_8))).isZero();
     assertThat(EdtObjectProperties.readDto(empty, model).synonym).isEmpty();

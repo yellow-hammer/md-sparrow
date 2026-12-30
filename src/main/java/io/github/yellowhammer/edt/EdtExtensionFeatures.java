@@ -61,7 +61,7 @@ public final class EdtExtensionFeatures {
       "tabularSections", "MdObjectExtension");
 
   /** Список узла в описании объекта по его элементу в выгрузке конфигуратора. */
-  private static final Map<String, String> DESIGNER_CONTAINERS = Map.of(
+  static final Map<String, String> DESIGNER_CONTAINERS = Map.of(
       "Attribute", "attributes",
       "Dimension", "dimensions",
       "Resource", "resources",

@@ -705,12 +705,12 @@ public final class FormCompositionEdit {
 
   /**
    * Номер собственного реквизита или команды. В заимствованной форме оба формата хранят их
-   * в диапазоне от 1000000, даже если список пока пуст.
+   * в диапазоне от 1000001, даже если список пока пуст.
    *
    * @param baseMax максимальный номер в сохранённой форме, {@code null} для самостоятельной формы
    */
   public static String nextEntryId(int currentMax, Integer baseMax) {
-    int from = baseMax == null ? currentMax : Math.max(currentMax, Math.max(baseMax, 999_999));
+    int from = baseMax == null ? currentMax : Math.max(currentMax, Math.max(baseMax, 1_000_000));
     return String.valueOf(Math.incrementExact(from));
   }
 
@@ -1067,7 +1067,7 @@ public final class FormCompositionEdit {
     String xml, int start, int end, String tag, String value, String after) {
     Region current = region(xml, start, end, tag);
     if (current != null) {
-      return FormLocalizedProperty.change(xml, current.start, current.end, value);
+      return LocalizedPropertyPatch.change(xml, current.start, current.end, value);
     }
     return value.isEmpty() ? Optional.empty() : Optional.of(child(xml, start, end, tag, titleXml(tag, value), after));
   }

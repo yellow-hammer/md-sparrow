@@ -38,13 +38,7 @@ import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/**
- * Служебный файл версий объектов не отстаёт от состава: после серии мутаций записи
- * {@code ConfigDumpInfo.xml} совпадают с {@code ChildObjects} и файлами на диске.
- *
- * <p>Файл кладётся в выгрузку отдельно: его пишет конфигуратор при выгрузке, а не scaffold.
- * Мутации на выгрузке без этого файла работают как раньше.
- */
+/** Файл версий меняется только по явному вызову публичного API сверки. */
 class ConfigDumpInfoSyncTest {
 
   private static final SchemaVersion VERSION = SchemaVersion.V2_20;
@@ -65,8 +59,43 @@ class ConfigDumpInfoSyncTest {
   }
 
   @Test
+  void изменениеСоставаНеПерезаписываетФайлВерсий() throws Exception {
+    Path info = cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
+    byte[] empty = Files.readAllBytes(info);
+    String name = MdObjectAdd.addWithNextAvailableName(configurationXml, VERSION, MdObjectAddType.CATALOG, null, false);
+    assertThat(Files.readAllBytes(info)).isEqualTo(empty);
+
+    ConfigDumpInfoSync.sync(cf);
+    byte[] before = Files.readAllBytes(info);
+    assertThat(before).isNotEqualTo(empty);
+    String tag = MdObjectAddType.CATALOG.configurationXmlTag();
+    Path original = CfLayout.catalogObjectXml(cf, name);
+    String copy = name + "Копия";
+    CfMdObjectMutations.duplicate(configurationXml, original, tag, name, copy);
+    assertThat(Files.readAllBytes(info)).isEqualTo(before);
+
+    String renamed = name + "НовоеИмя";
+    CfMdObjectMutations.rename(configurationXml, original, tag, name, renamed);
+    assertThat(Files.readAllBytes(info)).isEqualTo(before);
+    CfMdObjectMutations.delete(configurationXml, CfLayout.catalogObjectXml(cf, renamed), tag, renamed);
+    assertThat(Files.readAllBytes(info)).isEqualTo(before);
+    assertThat(CfLayout.catalogObjectXml(cf, copy)).isRegularFile();
+  }
+
+  @Test
+  void общийМакетСкдНеПерезаписываетФайлВерсий() throws Exception {
+    String name = MdObjectAddType.COMMON_TEMPLATE.namePrefix() + "1";
+    byte[] before = Files.readAllBytes(cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML));
+    DcsTemplateScaffold.add(configurationXml, VERSION, name, false);
+    assertThat(Files.readAllBytes(cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML))).isEqualTo(before);
+    DcsTemplateScaffold.remove(configurationXml, VERSION, name);
+    assertThat(Files.readAllBytes(cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML))).isEqualTo(before);
+  }
+
+  @Test
   void добавленныйОбъектПопадаетВСлужебныйФайл() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     assertThat(entryNames()).contains("Catalog.Валюты");
   }
@@ -74,6 +103,7 @@ class ConfigDumpInfoSyncTest {
   @Test
   void идентификаторЗаписиСовпадаетСИдентификаторомОбъекта() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     String objectXml = Files.readString(CfLayout.catalogObjectXml(cf, "Валюты"), StandardCharsets.UTF_8);
     Matcher uuid = Pattern.compile("uuid=\"([^\"]+)\"").matcher(objectXml);
@@ -85,6 +115,7 @@ class ConfigDumpInfoSyncTest {
   @Test
   void версияНовойЗаписиЗаполненаНулями() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     assertThat(dumpInfo()).contains("configVersion=\"" + ConfigDumpInfoSync.UNKNOWN_CONFIG_VERSION + "\"");
   }
@@ -93,8 +124,10 @@ class ConfigDumpInfoSyncTest {
   void удалённыйОбъектИзСлужебногоФайлаУходит() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
     MdObjectAdd.add(configurationXml, "Организации", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     CfMdObjectMutations.delete(configurationXml, CfLayout.catalogObjectXml(cf, "Валюты"), "Catalog", "Валюты");
+    ConfigDumpInfoSync.sync(cf);
 
     assertThat(entryNames()).containsExactlyInAnyOrder("Language.Русский", "Catalog.Организации");
   }
@@ -102,9 +135,11 @@ class ConfigDumpInfoSyncTest {
   @Test
   void переименованныйОбъектЗаписанПодНовымИменем() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     CfMdObjectMutations.rename(
       configurationXml, CfLayout.catalogObjectXml(cf, "Валюты"), "Catalog", "Валюты", "Деньги");
+    ConfigDumpInfoSync.sync(cf);
 
     assertThat(entryNames()).containsExactlyInAnyOrder("Language.Русский", "Catalog.Деньги");
   }
@@ -114,10 +149,13 @@ class ConfigDumpInfoSyncTest {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
     MdObjectAdd.add(configurationXml, "Организации", VERSION, MdObjectAddType.CATALOG, null, false);
     MdObjectAdd.add(configurationXml, "СтавкаНДС", VERSION, MdObjectAddType.ENUM, null, false);
+    ConfigDumpInfoSync.sync(cf);
     CfMdObjectMutations.delete(
       configurationXml, CfLayout.catalogObjectXml(cf, "Организации"), "Catalog", "Организации");
+    ConfigDumpInfoSync.sync(cf);
     CfMdObjectMutations.rename(
       configurationXml, CfLayout.objectXmlInSubdir(cf, "Enums", "СтавкаНДС"), "Enum", "СтавкаНДС", "СтавкиНДС");
+    ConfigDumpInfoSync.sync(cf);
 
     assertThat(entryNames()).containsExactlyInAnyOrder("Catalog.Валюты", "Enum.СтавкиНДС", "Language.Русский");
   }
@@ -125,6 +163,7 @@ class ConfigDumpInfoSyncTest {
   @Test
   void записиСуществующихОбъектовПереносятсяВместеСВложенными() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
     Path dumpInfo = cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
     String withChild = dumpInfo()
       .replaceFirst(
@@ -135,6 +174,7 @@ class ConfigDumpInfoSyncTest {
     Files.writeString(dumpInfo, withChild, StandardCharsets.UTF_8);
 
     MdObjectAdd.add(configurationXml, "Организации", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     assertThat(dumpInfo()).contains("<Metadata name=\"Catalog.Валюты.Attribute.Код\" id=\"вложенный\"/>");
     assertThat(entryNames()).contains("Catalog.Валюты", "Catalog.Организации");
@@ -151,6 +191,7 @@ class ConfigDumpInfoSyncTest {
       StandardCharsets.UTF_8);
 
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
 
     // в ChildObjects записи конфигурации нет и быть не может: сверка состава её не касается
     assertThat(dumpInfo()).contains("<Metadata name=\"Configuration.Конфигурация\" id=\"корень\"/>");
@@ -161,6 +202,7 @@ class ConfigDumpInfoSyncTest {
   void записиЧастейОбъектаЖивутВместеСНим() throws Exception {
     MdObjectAdd.add(configurationXml, "Валюты", VERSION, MdObjectAddType.CATALOG, null, false);
     MdObjectAdd.add(configurationXml, "Организации", VERSION, MdObjectAddType.CATALOG, null, false);
+    ConfigDumpInfoSync.sync(cf);
     Path dumpInfo = cf.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
     // платформа держит записи частей объекта рядом с ним, на том же уровне
     Files.writeString(
@@ -174,10 +216,20 @@ class ConfigDumpInfoSyncTest {
 
     CfMdObjectMutations.delete(
       configurationXml, CfLayout.catalogObjectXml(cf, "Организации"), "Catalog", "Организации");
+    ConfigDumpInfoSync.sync(cf);
 
     String after = dumpInfo();
     assertThat(after).contains("Catalog.Валюты.Form.ФормаСписка");
     assertThat(after).doesNotContain("Catalog.Организации");
+
+    // В том числе когда платформа выгрузила запись формы без записи владельца.
+    String crlf = after.replace("\r\n", "\n").replaceFirst("(?m)^\\t+<Metadata name=\"Catalog\\.Валюты\"[^>]+/>\\n", "")
+      .replace("\n", "\r\n");
+    assertThat(crlf).doesNotContain("name=\"Catalog.Валюты\"");
+    Files.writeString(dumpInfo, crlf);
+    CfMdObjectMutations.rename(configurationXml, CfLayout.catalogObjectXml(cf, "Валюты"),
+      "Catalog", "Валюты", "ДенежныеЕдиницы");
+    assertThat(dumpInfo()).isEqualTo(crlf);
   }
 
   @Test

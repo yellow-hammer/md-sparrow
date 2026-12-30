@@ -65,7 +65,12 @@ public final class FormContentRead {
    * @param version версия формата выгрузки
    */
   public static FormContentDto read(byte[] utf8Xml, SchemaVersion version) throws JAXBException {
-    FormContentDto dto = readForm(JaxbReflect.value(DesignerXml.unmarshal(version, new ByteArrayInputStream(utf8Xml))));
+    Object form = JaxbReflect.value(DesignerXml.unmarshal(version, new ByteArrayInputStream(utf8Xml)));
+    FormContentDto dto = readForm(form);
+    Object base = JaxbReflect.getOptional(form, "getBaseForm");
+    if (base != null) {
+      dto.markBorrowed(readForm(JaxbReflect.value(base)));
+    }
     FormCommandSetReader.read(utf8Xml, dto);
     FormNestedProperty.readDesigner(utf8Xml, dto);
     return dto;

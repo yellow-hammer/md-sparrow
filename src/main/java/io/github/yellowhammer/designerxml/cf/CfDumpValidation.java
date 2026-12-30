@@ -45,10 +45,9 @@ import java.util.stream.Stream;
 /**
  * Проверка целостности выгрузки: состав, ссылки, версии формата.
  *
- * <p>Проверяется то, что можно установить по самой выгрузке, без запуска платформы: объявленный
- * состав против файлов на диске, ссылки на объекты, единая версия формата и соответствие
- * {@code ConfigDumpInfo.xml} составу. Порядок объектов внутри типа не проверяется: конфигуратор
- * сортирует имена своим сравнением, которое не совпадает с обычным алфавитным.
+ * <p>Проверяем состав по файлам на диске, ссылки на объекты и единую версию формата.
+ * Снимок версий {@code ConfigDumpInfo.xml} относится к прошлой выгрузке и может отставать
+ * от исходников. Порядок имён внутри типа задаёт собственное сравнение Конфигуратора.
  */
 public final class CfDumpValidation {
 
@@ -86,18 +85,16 @@ public final class CfDumpValidation {
   public static final String KIND_MISSING_RESOURCE = "missing-resource";
   /** Регистр требует регистратора, но ни один документ движений по нему не делает. */
   public static final String KIND_MISSING_RECORDER = "missing-recorder";
-  /** Версия формата в {@code ConfigDumpInfo.xml} отличается от версии конфигурации. */
+  /** @deprecated Проверка выгрузки больше не сверяет версию служебного снимка. */
+  @Deprecated
   public static final String KIND_DUMP_INFO_VERSION = "dump-info-version";
-  /** В {@code ConfigDumpInfo.xml} записан объект, которого в выгрузке нет. */
+  /** @deprecated Проверка выгрузки больше не сверяет состав служебного снимка. */
+  @Deprecated
   public static final String KIND_DUMP_INFO_EXTRA = "dump-info-extra";
   /** У файла объекта не читается версия формата: файл не похож на выгрузку объекта. */
   public static final String KIND_VERSION_UNREADABLE = "version-unreadable";
 
-  /** Версия формата в {@code ConfigDumpInfo.xml}: корень там не {@code MetaDataObject}. */
-  private static final Pattern DUMP_INFO_VERSION =
-    Pattern.compile("<ConfigDumpInfo\\b[^>]*\\sversion=\"([^\"]+)\"");
   private static final Pattern OBJECT_REFERENCE = Pattern.compile(">([A-Za-z][A-Za-z0-9]*)\\.([^<>\\s\"]+)<");
-  private static final Pattern DUMP_INFO_NAME = Pattern.compile("<Metadata name=\"([^\"]+)\"");
 
   private CfDumpValidation() {
   }
@@ -138,7 +135,6 @@ public final class CfDumpValidation {
     checkDeclaredFiles(cfRoot, declared, versionAttribute, paths, findings);
     checkOrphanFiles(cfRoot, declared, findings);
     checkReferences(cfRoot, configurationText, declaredKeys, paths, findings);
-    checkDumpInfo(cfRoot, declaredKeys, versionAttribute, findings);
     boolean extension = ScaffoldPropertyEdit.leaf(configurationText, "ConfigurationExtensionPurpose").isPresent();
     CfDocumentValidation.check(cfRoot, declared, extension, findings);
     return findings;
@@ -368,39 +364,6 @@ public final class CfDumpValidation {
     }
   }
 
-  /** Версия и состав {@code ConfigDumpInfo.xml}. */
-  private static void checkDumpInfo(
-    Path cfRoot, Set<String> declaredKeys, String expectedVersion, List<CfDumpFinding> findings) throws IOException {
-    Path dumpInfo = cfRoot.resolve(CfLayout.CONFIG_DUMP_INFO_XML);
-    if (!Files.isRegularFile(dumpInfo)) {
-      return;
-    }
-    String text = Files.readString(dumpInfo, StandardCharsets.UTF_8);
-    dumpInfoVersion(text)
-      .filter(version -> !version.equals(expectedVersion))
-      .ifPresent(version -> findings.add(CfDumpFinding.of(
-        CfLayout.CONFIG_DUMP_INFO_XML, KIND_DUMP_INFO_VERSION,
-        "версия формата " + version + " не совпадает с версией конфигурации " + expectedVersion)));
-
-    Set<String> seen = new LinkedHashSet<>();
-    Matcher matcher = DUMP_INFO_NAME.matcher(text);
-    while (matcher.find()) {
-      String name = matcher.group(1);
-      String[] parts = name.split("\\.");
-      if (parts.length != 2 || !CfObjectPathResolver.subdirsByType().containsKey(parts[0])) {
-        continue;
-      }
-      if (declaredKeys.contains(name) || !seen.add(name)) {
-        continue;
-      }
-      if (CfObjectPathResolver.objectXml(cfRoot, parts[0], parts[1]).isEmpty()) {
-        findings.add(CfDumpFinding.ofObject(
-          CfLayout.CONFIG_DUMP_INFO_XML, parts[0], parts[1], KIND_DUMP_INFO_EXTRA,
-          "в " + CfLayout.CONFIG_DUMP_INFO_XML + " записан объект, которого в выгрузке нет: " + name));
-      }
-    }
-  }
-
   private static List<String> xmlNamesIn(Path dir) throws IOException {
     try (Stream<Path> entries = Files.list(dir)) {
       return entries
@@ -420,11 +383,6 @@ public final class CfDumpValidation {
     } catch (IOException e) {
       return Optional.empty();
     }
-  }
-
-  private static Optional<String> dumpInfoVersion(String xml) {
-    Matcher matcher = DUMP_INFO_VERSION.matcher(xml);
-    return matcher.find() ? Optional.of(matcher.group(1)) : Optional.empty();
   }
 
   private static String relative(Path cfRoot, Path file) {

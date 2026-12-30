@@ -308,6 +308,9 @@ public final class FormScaffold {
         if (item.title != null) {
           appendTitle(out, item.title, pad + "\t", eol);
         }
+        if (item.extendedEditMultipleValues()) {
+          out.append(pad).append("\t<ExtendedEditMultipleValues>true</ExtendedEditMultipleValues>").append(eol);
+        }
         if ("check".equals(item.kind) && version.compareTo(SchemaVersion.V2_21) < 0) {
           // Вид флажка 8.3.17-8.3.27 пишут и со значением по умолчанию, 8.5.1 его опускает
           out.append(pad).append("\t<CheckBoxType>Auto</CheckBoxType>").append(eol);
@@ -517,7 +520,7 @@ public final class FormScaffold {
    * всегда после форм. Поэтому новая форма встаёт перед первым узлом, который в схеме идёт после
    * форм, то есть и после уже объявленных форм. ChildObjects табличных частей не затрагиваются.
    */
-  private static String insertFormEntry(String xml, String ownerKind, String formName, SchemaVersion version) {
+  static String insertFormEntry(String xml, String ownerKind, String formName, SchemaVersion version) {
     String eol = XmlLines.newline(xml);
     String entry = "<" + FORM + ">" + escape(formName) + "</" + FORM + ">";
     XmlLines.Node childObjects = XmlLines.children(xml, List.of(META_DATA_OBJECT, ownerKind)).stream()
@@ -550,11 +553,11 @@ public final class FormScaffold {
     return xml.substring(0, lineStart) + line + xml.substring(lineStart);
   }
 
-  private static Path formDescriptorPath(Path objectXml, String formName) {
+  static Path formDescriptorPath(Path objectXml, String formName) {
     return formsDir(objectXml).resolve(formName + ".xml");
   }
 
-  private static Path formContentPath(Path objectXml, String formName) {
+  static Path formContentPath(Path objectXml, String formName) {
     return formsDir(objectXml).resolve(formName).resolve("Ext").resolve("Form.xml");
   }
 
@@ -639,6 +642,7 @@ public final class FormScaffold {
     String additionSource;
     List<FormItemDef> items = new ArrayList<>();
     private boolean dynamicListTable;
+    private boolean extendedEditMultipleValues;
 
     /** Ключ вида: {@code input}, {@code group} и прочие из {@link #KINDS}. */
     public String kind() {
@@ -688,6 +692,39 @@ public final class FormScaffold {
     /** Есть ли в описании таблица, для которой нужно определить вид источника данных. */
     boolean hasBoundTable() {
       return ("table".equals(kind) && dataPath != null) || items.stream().anyMatch(FormItemDef::hasBoundTable);
+    }
+
+    /**
+     * Проверяет привязки и задаёт настройки нового элемента заимствованной формы.
+     * Платформа отклоняет при загрузке даже существующий в основной форме путь,
+     * если самого реквизита нет в расширении.
+     *
+     * @param version версия формата
+     * @param attributes имена реквизитов рабочей формы
+     * @param commands имена команд рабочей формы
+     */
+    public void prepareAdoptedItem(SchemaVersion version, List<String> attributes, List<String> commands) {
+      if (dataPath != null && !dataPath.isBlank()) {
+        String root = dataPath.split("\\.", 2)[0];
+        if (attributes.stream().noneMatch(root::equalsIgnoreCase)) {
+          throw new IllegalArgumentException("В форме расширения нет реквизита " + root + ".");
+        }
+      }
+      String prefix = "Form.Command.";
+      if (commandName != null && commandName.regionMatches(true, 0, prefix, 0, prefix.length())) {
+        String command = commandName.substring(prefix.length());
+        if (commands.stream().noneMatch(command::equalsIgnoreCase)) {
+          throw new IllegalArgumentException("В форме расширения нет команды " + command + ".");
+        }
+      }
+      extendedEditMultipleValues = "input".equals(kind) && dataPath != null
+        && version.compareTo(SchemaVersion.V2_16) >= 0;
+      items.forEach(item -> item.prepareAdoptedItem(version, attributes, commands));
+    }
+
+    /** Признак расширенного редактирования нескольких значений поля ввода. */
+    public boolean extendedEditMultipleValues() {
+      return extendedEditMultipleValues;
     }
 
     /** Определяет вид таблиц по реквизитам формы, из которых они получают данные. */

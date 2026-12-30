@@ -38,6 +38,7 @@ import io.github.yellowhammer.designerxml.cf.ConfigurationPropertiesDto;
 import io.github.yellowhammer.designerxml.cf.ConfigurationPropertiesEdit;
 import io.github.yellowhammer.designerxml.cf.MetaDataObjectHeadReader;
 import io.github.yellowhammer.designerxml.cf.EmptyCfScaffold;
+import io.github.yellowhammer.designerxml.cf.BorrowedFormAttribute;
 import io.github.yellowhammer.designerxml.cf.CfeBorrow;
 import io.github.yellowhammer.designerxml.cf.ExchangePlanContentFile;
 import io.github.yellowhammer.designerxml.cf.PredefinedData;
@@ -282,6 +283,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
     "cf-form-item-rename",
     "cf-form-item-move",
     "cf-form-item-bind",
+    "cf-form-attribute-borrow",
     "cf-form-attribute-add",
     "cf-form-attribute-delete",
     "cf-form-attribute-rename",
@@ -404,7 +406,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
         return EdtBorrow.borrowObject(
           p.reqPath(p.objectXml, "objectXml"),
           p.reqPath(p.configurationXml, "configurationXml"),
-          EdtModel.bundled()).toString();
+          EdtModel.bundled(), p.name).toString();
       }
       case "external-artifact-rename" -> {
         return EdtExternalArtifacts.rename(p.reqPath(p.objectXml, "objectXml"), p.req(p.newName, "newName")).toString();
@@ -775,6 +777,11 @@ final class ApplyMutationCmd implements Callable<Integer> {
       return "OK";
     }
     refuseEdtWrite(p);
+    if ("cf-form-attribute-borrow".equals(p.op)) {
+      return BorrowedFormAttribute.borrow(p.reqPath(p.formXml, "formXml"),
+        p.reqPath(p.configurationXml, "configurationXml"), p.reqPath(p.mainConfigurationXml, "mainConfigurationXml"),
+        p.req(p.name, "name"), EdtLayout.isFormFile(p.formXml) ? null : p.version());
+    }
     String edt = applyEdtMutation(p);
     if (edt != null) {
       return edt;
@@ -1256,7 +1263,7 @@ final class ApplyMutationCmd implements Callable<Integer> {
         java.nio.file.Path created = CfeBorrow.borrowObject(
           p.reqPath(p.objectXml, "objectXml"),
           p.reqPath(p.configurationXml, "configurationXml"),
-          p.version());
+          p.version(), p.name);
         return created.toString();
       }
       case "cf-form-add":

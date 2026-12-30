@@ -27,9 +27,9 @@ import jakarta.xml.bind.JAXBException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 public final class MdObjectAddNextName {
@@ -42,10 +42,11 @@ public final class MdObjectAddNextName {
   public static String nextFreeName(
     Path configurationXml, SchemaVersion version, MdObjectAddType type, Path cfRoot) throws IOException, JAXBException {
     Set<String> taken = mergeTakenNames(configurationXml, version, type, cfRoot);
-    String prefix = type.namePrefix();
+    String prefix = ScaffoldPropertyEdit.leaf(Files.readString(configurationXml), "NamePrefix")
+      .orElse("") + type.namePrefix();
     for (int n = 1; n <= MAX_SUFFIX; n++) {
       String candidate = prefix + n;
-      if (!taken.contains(candidate)) {
+      if (!taken.contains(candidate) && !Files.isDirectory(cfRoot.resolve(type.cfSubdir()).resolve(candidate))) {
         return candidate;
       }
     }
@@ -56,7 +57,8 @@ public final class MdObjectAddNextName {
     Path configurationXml, SchemaVersion version, MdObjectAddType type, Path cfRoot)
     throws IOException, JAXBException {
     List<String> fromCfg = ConfigurationChildObjectLister.listNames(configurationXml, version, type.configurationXmlTag());
-    Set<String> taken = new HashSet<>(fromCfg);
+    Set<String> taken = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    taken.addAll(fromCfg);
     Path subdir = cfRoot.resolve(type.cfSubdir());
     if (Files.isDirectory(subdir)) {
       try (Stream<Path> stream = Files.list(subdir)) {

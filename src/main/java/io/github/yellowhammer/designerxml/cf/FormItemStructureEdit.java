@@ -110,6 +110,10 @@ public final class FormItemStructureEdit {
       created[0] = String.valueOf(tree.maxId() + 1);
       String eol = XmlLines.newline(xml);
       Insertion at = insertion(xml, tree, parent, beforeId);
+      if (tree.baseForm != null) {
+        item.prepareAdoptedItem(version, tree.attributes.stream().map(entry -> entry.name).toList(),
+            tree.commands.stream().map(entry -> entry.name).toList());
+      }
       if (item.hasBoundTable()) {
         item.resolveDynamicLists(FormContentRead.read(xml.getBytes(StandardCharsets.UTF_8), version).attributes);
       }
@@ -155,6 +159,9 @@ public final class FormItemStructureEdit {
       String old = node.name;
       if (old.equals(newName)) {
         return List.of();
+      }
+      if (tree.baseForm != null && tree.baseForm.item(node.id) != null) {
+        throw new IllegalArgumentException("Нельзя переименовать заимствованный элемент " + old + ".");
       }
       Map<String, String> renames = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
       renames.put(old, newName);

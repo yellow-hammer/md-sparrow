@@ -1100,7 +1100,7 @@ class DcsSettingsParameterTest {
     assertThat(read(dcs)).isEqualTo(used);
     assertThat(DcsXsdValidation.validate(dcs)).containsEntry("ok", true);
 
-    // настоящая правка текста пишет строку одного языка конфигурации
+    // правка текста сохраняет соседние переводы
     for (Map<String, Object> parameter : list(item.get("appearance"))) {
       if ("Текст".equals(parameter.get("parameter"))) {
         parameter.put("value", List.of(Map.of("type", "v8:LocalStringType", "decoded", "Новый текст")));
@@ -1108,13 +1108,8 @@ class DcsSettingsParameterTest {
     }
     DcsSettingsEdit.setAppearanceItem(dcs, SchemaVersion.V2_20, STALLED_TASKS_VARIANT,
       Map.of("path", List.of(), "index", index, "item", item));
-    assertThat(read(dcs)).isEqualTo(replaceFirst(used, languages,
-      "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\">\r\n"
-        + "\t\t\t\t\t\t\t\t<v8:item>\r\n"
-        + "\t\t\t\t\t\t\t\t\t<v8:lang>ru</v8:lang>\r\n"
-        + "\t\t\t\t\t\t\t\t\t<v8:content>Новый текст</v8:content>\r\n"
-        + "\t\t\t\t\t\t\t\t</v8:item>\r\n"
-        + "\t\t\t\t\t\t\t</dcscor:value>\r\n"));
+    assertThat(read(dcs)).isEqualTo(used.replace("Текст РУ", "Новый текст"));
+    assertThat(DcsXsdValidation.validate(dcs)).containsEntry("ok", true);
   }
 
   @Test
@@ -1163,11 +1158,16 @@ class DcsSettingsParameterTest {
       assertThat(read(dcs)).as(form.getKey()).isEqualTo(used);
       assertThat(DcsXsdValidation.validate(dcs)).as(form.getKey()).containsEntry("ok", true);
 
-      // настоящая правка текста пишет строку одного языка конфигурации
+      // правка текста сохраняет соседние переводы
       setParameter(dcs, Map.of("section", "output", "parameter", "Заголовок",
         "value", Map.of("type", "v8:LocalStringType", "decoded", "Новый заголовок")));
+      String added = ruItem.replace("Контроль ведения учета", "Новый заголовок");
+      String expected = form.getValue().contains(english)
+        ? form.getValue().contains(ruItem) ? added + english : english + added
+        : added;
       assertThat(read(dcs)).as(form.getKey()).isEqualTo(replaceFirst(used, form.getValue(),
-        filled.replace("Контроль ведения учета", "Новый заголовок")));
+        filled.replace(ruItem, expected)));
+      assertThat(DcsXsdValidation.validate(dcs)).as(form.getKey()).containsEntry("ok", true);
     }
   }
 

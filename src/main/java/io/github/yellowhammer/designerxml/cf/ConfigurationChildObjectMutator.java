@@ -23,110 +23,61 @@ package io.github.yellowhammer.designerxml.cf;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.util.Objects;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-/**
- * Точечные мутации строк вида {@code <Tag>Name</Tag>} внутри {@code Configuration/ChildObjects}.
- */
+import io.github.yellowhammer.designerxml.cf.XmlTextRegions.Element;
+
+/** Меняет только прямые ссылки в составе конфигурации. */
 final class ConfigurationChildObjectMutator {
 
   private ConfigurationChildObjectMutator() {
   }
 
-  static void remove(Path configurationXml, String xmlTag, String objectName) throws IOException {
-    Objects.requireNonNull(xmlTag, "xmlTag");
-    Objects.requireNonNull(objectName, "objectName");
-    if (xmlTag.isEmpty()) {
-      throw new IllegalArgumentException("xmlTag must not be empty");
+  private static Element children(String xml) throws IOException {
+    Element configuration = XmlTextRegions.parse(xml).child("Configuration");
+    Element children = configuration == null ? null : configuration.child("ChildObjects");
+    if (children == null) {
+      throw new IllegalArgumentException("Не найден состав конфигурации.");
     }
-    String content = Files.readString(configurationXml, StandardCharsets.UTF_8);
-    Pattern linePattern = linePatternForTagAndName(xmlTag, objectName);
-    Matcher matcher = linePattern.matcher(content);
-    if (!matcher.find()) {
-      throw new IllegalArgumentException(xmlTag + " not found in Configuration: " + objectName);
-    }
-    String updated = matcher.replaceFirst("");
-    writeAtomically(configurationXml, updated);
-    syncConfigDumpInfo(configurationXml);
+    return children;
   }
 
-  static void rename(Path configurationXml, String xmlTag, String oldName, String newName) throws IOException {
-    Objects.requireNonNull(oldName, "oldName");
-    Objects.requireNonNull(newName, "newName");
-    if (oldName.equals(newName)) {
-      return;
+  private static Element member(Element children, String tag, String name) {
+    var matches = children.children(tag).stream().filter(child -> name.equals(child.value().trim())).toList();
+    if (matches.size() != 1) {
+      throw new IllegalArgumentException("В составе конфигурации ожидалась одна ссылка на " + tag + "." + name);
     }
-    String content = Files.readString(configurationXml, StandardCharsets.UTF_8);
-    if (contains(content, xmlTag, newName)) {
-      throw new IllegalArgumentException(UiLabels.alreadyExists(xmlTag, newName));
-    }
-    Pattern linePattern = linePatternForTagAndName(xmlTag, oldName);
-    Matcher matcher = linePattern.matcher(content);
-    if (!matcher.find()) {
-      throw new IllegalArgumentException(xmlTag + " not found in Configuration: " + oldName);
-    }
-    String indent = matcher.group(1) == null ? "" : matcher.group(1);
-    String lineEnd = matcher.group(2) == null ? "" : matcher.group(2);
-    String replacement = indent + "<" + xmlTag + ">" + escapeXmlText(newName) + "</" + xmlTag + ">" + lineEnd;
-    String updated = matcher.replaceFirst(Matcher.quoteReplacement(replacement));
-    writeAtomically(configurationXml, updated);
-    syncConfigDumpInfo(configurationXml);
+    return matches.getFirst();
   }
 
-  /** Состав изменился - служебный файл версий объектов не должен от него отставать. */
-  private static void syncConfigDumpInfo(Path configurationXml) throws IOException {
-    Path cfRoot = configurationXml.getParent();
-    if (cfRoot != null) {
-      ConfigDumpInfoSync.sync(cfRoot);
+  static void requireMember(Path configurationXml, String tag, String name) throws IOException {
+    member(children(Files.readString(configurationXml, StandardCharsets.UTF_8)), tag, name);
+  }
+
+  static void remove(Path configurationXml, String tag, String name) throws IOException {
+    String xml = Files.readString(configurationXml, StandardCharsets.UTF_8);
+    Element children = children(xml);
+    Element entry = member(children, tag, name);
+    int[] lines = XmlLines.wholeLines(xml, entry.start, entry.end, tag);
+    String updated = xml.substring(0, lines[0]) + xml.substring(lines[1]);
+    // Пустой состав расширения платформа пишет одним тегом. Комментарии оставляем на месте.
+    if (xml.substring(children.openEnd, entry.start).isBlank()
+        && xml.substring(entry.end, children.closeStart).isBlank()) {
+      updated = xml.substring(0, children.openEnd - 1) + "/>" + xml.substring(children.end);
     }
+    ConfigurationChildObjectAppender.replace(configurationXml, updated);
   }
 
-  private static boolean contains(String content, String xmlTag, String objectName) {
-    Pattern p = linePatternForTagAndName(xmlTag, objectName);
-    return p.matcher(content).find();
-  }
-
-  private static Pattern linePatternForTagAndName(String xmlTag, String objectName) {
-    String qTag = Pattern.quote(xmlTag);
-    String qName = Pattern.quote(objectName);
-    return Pattern.compile(
-      "(?m)^(\\s*)<(?:[\\w.-]+:)?" + qTag + ">\\s*" + qName + "\\s*</(?:[\\w.-]+:)?" + qTag + ">(\\h*\\R?)");
-  }
-
-  private static String escapeXmlText(String s) {
-    return s
-      .replace("&", "&amp;")
-      .replace("<", "&lt;")
-      .replace(">", "&gt;")
-      .replace("\"", "&quot;")
-      .replace("'", "&apos;");
-  }
-
-  private static void writeAtomically(Path target, String text) throws IOException {
-    Path parent = target.getParent();
-    if (parent == null) {
-      throw new IllegalArgumentException("target XML has no parent directory");
+  static void rename(Path configurationXml, String tag, String oldName, String newName) throws IOException {
+    String xml = Files.readString(configurationXml, StandardCharsets.UTF_8);
+    Element children = children(xml);
+    Element entry = member(children, tag, oldName);
+    if (children.children(tag).stream().anyMatch(child -> child != entry && newName.equalsIgnoreCase(child.value().trim()))) {
+      throw new IllegalArgumentException(UiLabels.alreadyExists(tag, newName));
     }
-    Path tmp = Files.createTempFile(parent, "cfg-child-mutate-", ".tmp");
-    try {
-      Files.writeString(tmp, text, StandardCharsets.UTF_8);
-      try {
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-      } catch (AtomicMoveNotSupportedException e) {
-        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-      }
-    } finally {
-      try {
-        Files.deleteIfExists(tmp);
-      } catch (IOException ignore) {
-        /* */
-      }
-    }
+    CatalogNameConstraints.check(newName);
+    String updated = xml.substring(0, entry.openEnd) + newName + xml.substring(entry.closeStart);
+    ConfigurationChildObjectAppender.replace(configurationXml, updated);
   }
 }

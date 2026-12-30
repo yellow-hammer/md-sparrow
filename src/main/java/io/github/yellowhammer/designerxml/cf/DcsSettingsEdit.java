@@ -469,11 +469,9 @@ public final class DcsSettingsEdit {
    * Меняет имя и представление варианта настроек.
    *
    * <p>Ключи, которых нет в {@code props}, не трогаются. {@code newName} требует непустое
-   * свободное имя. {@code presentation} пишется как {@code v8:LocalStringType}: элемент
-   * заменяется целиком или встаёт на место по xs:sequence; {@code null} или пустое значение
-   * снимает элемент. Представление, равное прочитанному с точностью до переводов строк,
-   * не переписывается, в том числе в форме {@code xs:string}. Многострочный текст пишется
-   * с переводом строки файла.
+   * свободное имя. У {@code presentation} сохраняются тип строки и остальные переводы.
+   * Новое представление вставляется как {@code v8:LocalStringType} по xs:sequence.
+   * Пустое значение снимает текущий перевод, последний перевод снимается вместе с элементом.
    *
    * @param name имя варианта
    * @param props значения по именам свойств; неизвестное имя - отказ
@@ -936,18 +934,8 @@ public final class DcsSettingsEdit {
         + XmlLines.newline(text) + text.substring(at);
     }
     if (localized) {
-      var translations = named(XmlLines.childrenAt(text, field.start()), "item");
-      if (!translations.isEmpty()) {
-        var current = translations.stream()
-          .filter(row -> ConfigurationLanguage.current().equals(row.leaves().get("lang"))).findFirst()
-          .orElseThrow(() -> new IllegalArgumentException("В представлении нет текущего языка."));
-        var content = child(XmlLines.childrenAt(text, current.start()), "content");
-        if (content == null) {
-          throw new IllegalArgumentException("В представлении отсутствует строка.");
-        }
-        return text.substring(0, content.start()) + "<v8:content>" + DcsRead.escape(value)
-          + "</v8:content>" + text.substring(content.end());
-      }
+      return DcsEdit.changeLabel(text, field, value)
+        .map(patch -> XmlGranularPatch.apply(text, List.of(patch))).orElse(text);
     }
     return text.substring(0, field.start())
       + XmlGranularPatch.formatReplacementPreservingIndent(text, field.start(), xml) + text.substring(field.end());
@@ -2040,10 +2028,16 @@ public final class DcsSettingsEdit {
           : new XmlGranularPatch.Replacement(lineEnd + 1, lineEnd + 1, block + eol));
       } else {
         XmlLines.Node value = values.get(0);
-        if (!echoOfWrittenValue(text, value, payload.get("value"))) {
-          replacements.add(new XmlGranularPatch.Replacement(value.start(), value.end(),
-            XmlGranularPatch.formatReplacementPreservingIndent(text, value.start(),
-              parameterValueXml(qualifiedName(text, value.start()), payload.get("value")))));
+        Object requested = payload.get("value");
+        String source = text.substring(value.start(), value.end());
+        Object original = DcsSettingsRead.settingsValue(source, rootNamespaces(text));
+        String updated = preservedValue(text, value, original, requested);
+        if (updated == null) {
+          updated = XmlGranularPatch.formatReplacementPreservingIndent(text, value.start(),
+            parameterValueXml(qualifiedName(text, value.start()), requested));
+        }
+        if (!source.equals(updated)) {
+          replacements.add(new XmlGranularPatch.Replacement(value.start(), value.end(), updated));
         }
       }
     }
@@ -2051,17 +2045,32 @@ public final class DcsSettingsEdit {
   }
 
   /**
-   * Запрос глубоко равен прочитанному значению параметра. Такое значение не переписывается: писатель
-   * не воспроизводит, например, {@code v8:LocalStringType} на нескольких языках. Значения только для
-   * чтения ({@code opaque}, {@code attrs}) эхом не считаются: их правку отвергает писатель.
+   * Возвращает исходный фрагмент для эха или меняет в нём только один перевод.
+   * При смене типа и для проверок недоступных значений используется обычная запись.
    */
-  private static boolean echoOfWrittenValue(String text, XmlLines.Node value, Object requested) {
+  private static String preservedValue(String text, XmlLines.Node value, Object original, Object requested) {
     if (!(requested instanceof Map<?, ?> map) || Boolean.TRUE.equals(map.get("opaque")) || map.get("attrs") != null) {
-      return false;
+      return null;
     }
-    Map<String, Object> read = DcsSettingsRead.settingsValue(
-      text.substring(value.start(), value.end()), rootNamespaces(text));
-    return normalized(read).equals(normalized(requested));
+    if (normalized(original).equals(normalized(requested))) {
+      return text.substring(value.start(), value.end());
+    }
+    if (!"v8:LocalStringType".equals(map.get("type")) || Boolean.TRUE.equals(map.get("nil"))
+      || !(original instanceof Map<?, ?> old) || !map.get("type").equals(old.get("type"))) {
+      return null;
+    }
+    // Проверяем все ключи запроса так же, как при записи нового значения.
+    valueXml("dcscor:value", requested, false);
+    var change = LocalizedPropertyPatch.change(text, value.start(), value.end(), (String) map.get("decoded"));
+    if (change.isEmpty()) {
+      return text.substring(value.start(), value.end());
+    }
+    var patch = change.get();
+    // Последний перевод снят. Платформа хранит пустое значение самозакрытым элементом.
+    if (patch.start() <= value.start() && patch.end() == value.end() && patch.text().isEmpty()) {
+      return null;
+    }
+    return text.substring(value.start(), patch.start()) + patch.text() + text.substring(patch.end(), value.end());
   }
 
   /** Новый элемент параметра: {@code use} ({@link #useXml}), имя и значение. */
@@ -2413,9 +2422,11 @@ public final class DcsSettingsEdit {
     private final List<String> blocks;
     /** Имена параметров прочитанных значений оформления (секция {@code appearance}). */
     private final List<Object> parameters = new ArrayList<>();
-    /** Строки элементов {@code value} каждого значения оформления; {@code null} - не построчно. */
-    private final List<List<int[]>> valueSpans = new ArrayList<>();
-    private final List<List<Object>> valueDtos = new ArrayList<>();
+    /** Границы элемента и строк с его отступами. Если строка общая с соседом, span равен null. */
+    private record CarriedValue(XmlLines.Node node, int[] span, Object dto) {
+    }
+
+    private final List<List<CarriedValue>> parameterValues = new ArrayList<>();
 
     /**
      * @param owner элемент условного оформления, чьи вложенные секции переносятся
@@ -2442,8 +2453,7 @@ public final class DcsSettingsEdit {
 
     /** Запоминает строки и DTO элементов {@code value} значения оформления для переноса по одному. */
     private void readValues(XmlLines.Node item, Object parameter, String xmlns) {
-      List<int[]> lines = new ArrayList<>();
-      List<Object> values = new ArrayList<>();
+      List<CarriedValue> values = new ArrayList<>();
       for (XmlLines.Node value : named(XmlLines.childrenAt(text, item.start()), "value")) {
         int[] span;
         try {
@@ -2452,12 +2462,11 @@ public final class DcsSettingsEdit {
           // значение делит строку с соседями: построчно его не перенести, пишет писатель
           span = null;
         }
-        lines.add(span);
-        values.add(normalized(DcsSettingsRead.settingsValue(text.substring(value.start(), value.end()), xmlns)));
+        values.add(new CarriedValue(value, span,
+          DcsSettingsRead.settingsValue(text.substring(value.start(), value.end()), xmlns)));
       }
       parameters.add(parameter);
-      valueSpans.add(lines);
-      valueDtos.add(values);
+      parameterValues.add(values);
     }
 
     /** Маркер переноса, если запрос глубоко равен ещё не перенесённому прочитанному элементу. */
@@ -2475,27 +2484,24 @@ public final class DcsSettingsEdit {
     }
 
     /**
-     * Маркер переноса значения под номером {@code index}, если оно равно прочитанному у параметра
-     * с тем же именем. Писатель пишет строку на одном языке конфигурации: без переноса правка
-     * {@code use} теряла бы остальные языки. Значения только для чтения ({@code opaque},
-     * {@code attrs}) не переносятся: их правку отвергает писатель.
+     * Переносит значение по имени параметра и номеру, сохраняя остальные переводы при правке текста.
      */
     String valueMarkerOrNull(String parameter, int index, Object requested) {
-      if (!(requested instanceof Map<?, ?> map) || Boolean.TRUE.equals(map.get("opaque"))
-        || map.get("attrs") != null) {
-        return null;
-      }
-      Object normalizedRequested = normalized(requested);
       for (int i = 0; i < parameters.size(); i++) {
         if (used[i] || !parameter.equals(parameters.get(i))) {
           continue;
         }
-        List<int[]> lines = valueSpans.get(i);
-        if (index >= lines.size() || lines.get(index) == null
-          || !valueDtos.get(i).get(index).equals(normalizedRequested)) {
+        var values = parameterValues.get(i);
+        if (index >= values.size() || values.get(index).span() == null) {
           return null;
         }
-        blocks.add(text.substring(lines.get(index)[0], lines.get(index)[1]));
+        var value = values.get(index);
+        String fragment = preservedValue(text, value.node(), value.dto(), requested);
+        if (fragment == null) {
+          return null;
+        }
+        blocks.add(text.substring(value.span()[0], value.node().start()) + fragment
+          + text.substring(value.node().end(), value.span()[1]));
         return "<" + CARRIED_MARKER + (blocks.size() - 1) + "/>";
       }
       return null;
@@ -3039,25 +3045,15 @@ public final class DcsSettingsEdit {
     }
     String presentation = value == null ? "" : (String) value;
     XmlLines.Node current = child(children, "presentation");
-    // Эхо не переписывает элемент: форма xs:string и строки на других языках сохраняются
-    if (current != null && !presentation.isEmpty() && DcsEdit.sameText(DcsSettingsRead.localizedText(
-      text.substring(current.start(), current.end()), rootNamespaces(text)), presentation)) {
-      return Optional.empty();
+    if (current != null) {
+      return DcsEdit.changeLabel(text, current, presentation);
     }
     if (presentation.isBlank()) {
-      if (current == null) {
-        return Optional.empty();
-      }
-      int[] span = XmlLines.wholeLines(text, current.start(), current.end(), "presentation");
-      return Optional.of(new XmlGranularPatch.Replacement(span[0], span[1], ""));
+      return Optional.empty();
     }
     String compact = "<dcsset:presentation xsi:type=\"v8:LocalStringType\"><v8:item><v8:lang>"
       + ConfigurationLanguage.current() + "</v8:lang><v8:content>" + DcsRead.escape(presentation)
       + "</v8:content></v8:item></dcsset:presentation>";
-    if (current != null) {
-      return Optional.of(new XmlGranularPatch.Replacement(current.start(), current.end(),
-        XmlGranularPatch.formatReplacementPreservingIndent(text, current.start(), compact)));
-    }
     XmlLines.Node anchor = child(children, "name");
     String eol = XmlLines.newline(text);
     String block = XmlGranularPatch.formatInsertion(text, XmlLines.indentAt(text, anchor.start()), compact);
@@ -3078,7 +3074,7 @@ public final class DcsSettingsEdit {
   }
 
   /** Имя открывающего тега с префиксом, как оно записано в файле. */
-  private static String qualifiedName(String text, int lt) {
+  static String qualifiedName(String text, int lt) {
     int i = lt + 1;
     while (i < text.length() && " \t\r\n/>".indexOf(text.charAt(i)) < 0) {
       i++;

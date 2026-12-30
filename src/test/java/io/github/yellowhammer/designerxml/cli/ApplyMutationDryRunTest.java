@@ -159,6 +159,37 @@ class ApplyMutationDryRunTest {
   }
 
   @Test
+  void edtFormBorrowUsesProjectWithoutDesignerVersion() throws Exception {
+    Path fixture = Path.of(System.getProperty("fixtures.ssl31edt.root"));
+    String config = "Configuration/Configuration.mdo";
+    Path source = fixture.resolve("ssl31/src");
+    Path target = temp.resolve("extension/src");
+    Files.createDirectories(target.resolve("Configuration"));
+    Files.copy(fixture.resolve("ssl31._ДемоПустоеРасширение/src").resolve(config), target.resolve(config));
+    String owner = "Documents/_ДемоЗаказПокупателя";
+    Result initial = run(Map.of("op", "cfe-borrow-object", "objectXml",
+      source.resolve(owner + "/_ДемоЗаказПокупателя.mdo").toString(), "name", "ФормаДокумента",
+      "configurationXml", target.resolve(config).toString()), false);
+    assertThat(initial.exit).as(initial.err).isZero();
+    Path form = target.resolve(owner + "/Forms/ФормаДокумента/Form.form");
+    Map<String, String> borrow = Map.of("op", "cf-form-attribute-borrow", "formXml", form.toString(),
+      "configurationXml", target.resolve(config).toString(), "mainConfigurationXml", source.resolve(config).toString(),
+      "schemaVersion", "", "name", "ВзаимодействиеОснование");
+    var before = tree(temp);
+    Result dry = run(borrow, true);
+    assertThat(dry.exit).as(dry.err).isZero();
+    assertThat(tree(temp)).isEqualTo(before);
+    Result real = run(borrow, false);
+    assertThat(real.exit).as(real.err).isZero();
+    assertThat(real.out).isEqualTo(dry.out);
+    assertThat(Files.readString(form)).isEqualTo(Files.readString(form.resolveSibling("BaseForm/Form.form")));
+    assertThat(target.resolve("Documents/Встреча/Встреча.mdo")).isRegularFile();
+    var saved = tree(temp);
+    assertThat(run(borrow, false).exit).isNotZero();
+    assertThat(tree(temp)).isEqualTo(saved);
+  }
+
+  @Test
   void failedOperationKeepsFiles() throws Exception {
     // Каталог копии уже есть, а описания нет: отказ приходит, когда описание и состав
     // конфигурации операция уже переписала
@@ -188,7 +219,7 @@ class ApplyMutationDryRunTest {
 
   private Result run(Map<String, String> fields, boolean dryRun) throws IOException {
     Map<String, Object> params = new LinkedHashMap<>(fields);
-    params.put("schemaVersion", "V2_20");
+    params.putIfAbsent("schemaVersion", "V2_20");
     params.put("dryRun", dryRun);
     params.computeIfPresent("autoName", (key, value) -> Boolean.parseBoolean((String) value));
     Path file = Files.createTempFile("params", ".json");

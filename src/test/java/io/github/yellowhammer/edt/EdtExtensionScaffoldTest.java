@@ -36,6 +36,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.yellowhammer.designerxml.cf.EmptyCfeScaffold.Purpose;
+import io.github.yellowhammer.designerxml.cf.MdObjectAddType;
+import io.github.yellowhammer.designerxml.cf.ObjectPropertyInheritance;
 
 /**
  * Расширение проекта EDT и заимствование в него.
@@ -86,6 +88,151 @@ class EdtExtensionScaffoldTest {
   }
 
   @Test
+  void новыйСправочникРасширенияПолучаетПрефиксИПустыеПредставления() throws Exception {
+    Path configuration = base().resolve("src/Configuration/Configuration.mdo");
+    Path extension = workDir.resolve("Основа.Надстройка");
+    EdtExtensionScaffold.create(configuration, extension, "Надстройка", "Надстройка", "нс_", Purpose.CUSTOMIZATION, model);
+    Path cfg = extension.resolve("src/Configuration/Configuration.mdo");
+    String name = EdtObjectScaffold.addWithNextAvailableName(cfg, model, MdObjectAddType.CATALOG, null, true);
+    assertThat(name).isEqualTo("нс_Справочник1");
+    Path file = extension.resolve("src/Catalogs/" + name + "/" + name + ".mdo");
+    assertThat(EdtObjectReader.read(file).property("name")).isEqualTo(name);
+    assertThat(Files.readString(file)).doesNotContain("<synonym>", "<objectPresentation>", "<extendedObjectPresentation>",
+        "<listPresentation>", "<extendedListPresentation>", "<explanation>");
+    assertThat(EdtObjectScaffold.addWithNextAvailableName(cfg, model, MdObjectAddType.CATALOG))
+        .isEqualTo("нс_Справочник2");
+  }
+
+  @Test
+  void сбросСинонимаВосстанавливаетБайтыЗаимствованногоОбъекта() throws Exception {
+    Path base = base();
+    Path configuration = base.resolve("src/Configuration/Configuration.mdo");
+    Path extension = workDir.resolve("Основа.Надстройка");
+    EdtExtensionScaffold.create(configuration, extension, "Надстройка", "Надстройка", "нс_", Purpose.CUSTOMIZATION, model);
+    Path original = base.resolve("src/Catalogs/Товары/Товары.mdo");
+    byte[] originalBytes = Files.readAllBytes(original);
+    assertThatThrownBy(() -> EdtBorrow.borrowObject(original, configuration, model))
+        .isInstanceOf(IllegalArgumentException.class);
+    Path adopted = EdtBorrow.borrowObject(original, extension.resolve("src/Configuration/Configuration.mdo"), model);
+    String originalId = EdtObjectReader.read(original).attributes().get("uuid");
+    var node = EdtObjectReader.read(adopted);
+    assertThat(node.attributes()).containsEntry("extendedConfigurationObject", originalId);
+    assertThat(node.attributes().get("uuid")).isNotEqualTo(originalId);
+    assertThat(node.list("extension").getFirst().property("extendedConfigurationObject")).isEqualTo("Checked");
+    byte[] before = Files.readAllBytes(adopted);
+    var dto = EdtObjectProperties.readDto(adopted, model);
+    dto.synonym = dto.internalName + " в расширении";
+    EdtObjectWriter.writeDto(adopted, dto, model);
+    var resets = ObjectPropertyInheritance.read(adopted, configuration, null).resettable();
+    assertThat(resets).containsOnlyKeys("synonym");
+    ObjectPropertyInheritance.reset(adopted, null, resets);
+    assertThatThrownBy(() -> ObjectPropertyInheritance.reset(adopted, null, resets))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readAllBytes(adopted)).isEqualTo(before);
+    assertThat(Files.readAllBytes(original)).isEqualTo(originalBytes);
+    Files.writeString(adopted, Files.readString(adopted).replace(originalId, node.attributes().get("uuid")));
+    assertThat(ObjectPropertyInheritance.read(adopted, configuration, null)).isNull();
+  }
+
+  @Test
+  void заимствованиеНеКопируетсяИНеПереименовывается() throws Exception {
+    Path base = base();
+    Path extension = workDir.resolve("Основа.Надстройка");
+    EdtExtensionScaffold.create(base.resolve("src/Configuration/Configuration.mdo"), extension,
+        "Надстройка", "Надстройка", "нс_", Purpose.CUSTOMIZATION, model);
+    Path configuration = extension.resolve("src/Configuration/Configuration.mdo");
+    byte[] original = Files.readAllBytes(configuration);
+    Path file = EdtBorrow.borrowObject(base.resolve("src/Catalogs/Товары/Товары.mdo"), configuration, model);
+    var object = EdtObjectReader.read(file);
+    byte[] borrowed = Files.readAllBytes(configuration);
+    String next = object.name() + "2";
+    assertThatThrownBy(() -> EdtObjectMutations.duplicate(configuration, file, object.kind(), object.name(), next))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("заимствован");
+    assertThatThrownBy(() -> EdtObjectMutations.rename(configuration, file, object.kind(), object.name(), next))
+        .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("заимствован");
+    assertThat(Files.readAllBytes(configuration)).isEqualTo(borrowed);
+    assertThat(file.getParent().resolveSibling(next)).doesNotExist();
+    EdtObjectMutations.delete(configuration, file, object.kind(), object.name());
+    assertThat(file).doesNotExist();
+    assertThat(Files.readAllBytes(configuration)).isEqualTo(original);
+  }
+
+  @Test
+  void заимствованиеФормыСоздаётДвеКопииБезПривязок() throws Exception {
+    Path fixtures = Path.of(System.getProperty("fixtures.ssl31edt.root"));
+    Path src = fixtures.resolve("ssl31/src");
+    Path target = workDir.resolve("ssl31._ДемоПустоеРасширение/src");
+    Path configuration = target.resolve("Configuration/Configuration.mdo");
+    Files.createDirectories(configuration.getParent());
+    Files.copy(fixtures.resolve("ssl31._ДемоПустоеРасширение/src/Configuration/Configuration.mdo"), configuration);
+    Path document = src.resolve("Documents/_ДемоЗаказПокупателя/_ДемоЗаказПокупателя.mdo");
+    Path common = EdtBorrow.borrowObject(src.resolve("CommonForms/_ДемоПримечание/_ДемоПримечание.mdo"),
+        configuration, model);
+    Path owner = EdtBorrow.borrowObject(document, configuration, model, "ФормаДокумента");
+    byte[] registered = Files.readAllBytes(configuration);
+    EdtBorrow.borrowObject(document, configuration, model, "ФормаСписка");
+    assertThat(Files.readAllBytes(configuration)).isEqualTo(registered);
+    assertThat(Files.readString(owner.getParent().resolve("Forms/ФормаСписка/Form.form")))
+      .doesNotContain("Список.DefaultPicture");
+    assertThat(EdtObjectReader.read(owner).list("forms")).hasSize(2);
+    assertThat(Files.readString(owner)).contains("mdclassExtension:BasicFormExtension",
+        "extendedConfigurationObject=\"4dd0d3d6-6edd-4571-a181-6320b2cf459a\"");
+    for (Path descriptor : List.of(owner, common)) {
+      assertThat(Files.readString(descriptor)).contains("<form>Extended</form>");
+    }
+    for (Path dir : List.of(common.getParent(), owner.getParent().resolve("Forms/ФормаДокумента"))) {
+      String body = Files.readString(dir.resolve("Form.form"));
+      assertThat(body).isEqualTo(Files.readString(dir.resolve("BaseForm/Form.form")))
+          .contains("<items ").doesNotContain("<dataPath ", "<handlers>", "<commandName>", "<attributes>");
+      assertThat(dir.resolve("Module.bsl")).doesNotExist();
+    }
+    byte[] before = Files.readAllBytes(owner);
+    assertThatThrownBy(() -> EdtBorrow.borrowObject(document, configuration, model, "ФормаДокумента"))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(Files.readAllBytes(owner)).isEqualTo(before);
+  }
+
+  @Test
+  void переноситКартинкуСтрокНоНеКомандыТаблицыИМодуль() throws Exception {
+    Path fixtures = Path.of(System.getProperty("fixtures.ssl31edt.root"));
+    Path source = fixtures.resolve("ssl31/src/DataProcessors/ВыгрузкаЗагрузкаДанныхXML/ВыгрузкаЗагрузкаДанныхXML.mdo");
+    Path configuration = workDir.resolve("ssl31._ДемоПустоеРасширение/src/Configuration/Configuration.mdo");
+    Files.createDirectories(configuration.getParent());
+    Files.copy(fixtures.resolve("ssl31._ДемоПустоеРасширение/src/Configuration/Configuration.mdo"), configuration);
+    Path owner = EdtBorrow.borrowObject(source, configuration, model, "Форма");
+    String picture = "Forms/Форма/Items/ДеревоМетаданных/RowsPicture.png";
+    assertThat(owner.resolveSibling(picture)).hasSameBinaryContentAs(source.resolveSibling(picture));
+    assertThat(Files.readString(owner.resolveSibling("Forms/Форма/Form.form"))).doesNotContain("<excludedCommands>");
+    assertThat(owner.resolveSibling("Forms/Форма/Module.bsl")).doesNotExist();
+  }
+
+  @Test
+  void заимствованиеНеОставляетЛишнихПространствИмён() throws Exception {
+    Path src = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31/src");
+    Path directory = src.resolve("InformationRegisters/ХранилищеФайлов");
+    Path configuration = workDir.resolve("ssl31._ДемоПустоеРасширение/src/Configuration/Configuration.mdo");
+    Files.createDirectories(configuration.getParent());
+    Path original = src.getParent().getParent().resolve("ssl31._ДемоПустоеРасширение/src/Configuration/Configuration.mdo");
+    Files.copy(original, configuration);
+    Path owner = EdtBorrow.borrowObject(directory.resolve("ХранилищеФайлов.mdo"), configuration, model, "ФормаСписка");
+    String form = "Forms/ФормаСписка/Form.form";
+    assertThat(Files.readString(directory.resolve(form))).contains("xmlns:schema=");
+    assertThat(Files.readString(owner.resolveSibling(form))).contains("xmlns:core=").doesNotContain("xmlns:schema=");
+    Path chart = EdtBorrow.borrowObject(src.resolve("ChartsOfCharacteristicTypes/_ДемоВидыСубконто/_ДемоВидыСубконто.mdo"),
+        configuration, model, "ФормаЭлемента");
+    assertThat(Files.readString(chart)).contains("<typeExtension/>");
+    Path plan = EdtBorrow.borrowObject(src.resolve("ExchangePlans/_ДемоАвтономнаяРабота/_ДемоАвтономнаяРабота.mdo"),
+        configuration, model);
+    assertThat(Files.readString(plan)).containsSubsequence("uuid=", "extendedConfigurationObject=", "thisNode=");
+  }
+
+  private static void setMapping(Path configuration, boolean enabled) throws IOException {
+    String key = "keepMappingToExtendedConfigurationObjectsByIDs";
+    Files.writeString(configuration, Files.readString(configuration)
+        .replace("<" + key + ">" + !enabled + "</" + key + ">", "<" + key + ">" + enabled + "</" + key + ">"));
+  }
+
+  @Test
   void расширениеСЗаимствованнымиОбъектамиСовпадаетСЗаписьюEDT() throws Exception {
     Path base = base();
     Path baseConfiguration = base.resolve("src/Configuration/Configuration.mdo");
@@ -93,12 +240,15 @@ class EdtExtensionScaffoldTest {
 
     EdtExtensionScaffold.create(baseConfiguration, extension, "Надстройка", "Надстройка", "нс_", Purpose.CUSTOMIZATION, model);
     Path extensionConfiguration = extension.resolve("src/Configuration/Configuration.mdo");
+    // Объекты эталона привязаны только по имени. Восстанавливаем настройку перед сверкой описания.
+    setMapping(extensionConfiguration, false);
     // Порядок заимствования не совпадает с порядком состава: ссылки встают по схеме
     for (String object : List.of("Documents/Заказ/Заказ.mdo", "Catalogs/Товары/Товары.mdo",
         "CommonModules/ОбщийМодуль/ОбщийМодуль.mdo")) {
       EdtBorrow.borrowObject(base.resolve("src").resolve(object), extensionConfiguration, model);
     }
 
+    setMapping(extensionConfiguration, true);
     Path written = fixture.resolve("Основа.Надстройка");
     assertThat(extension.resolve("src/Roles")).doesNotExist();
     try (Stream<Path> files = Files.walk(written)) {
@@ -132,8 +282,9 @@ class EdtExtensionScaffoldTest {
       copy(source, root);
       Path original = root.resolve("Основа/src/ExchangePlans/ПланОбмена1/ПланОбмена1.mdo");
 
-      Path adopted = EdtBorrow.borrowObject(original,
-          root.resolve("Основа.Надстройка/src/Configuration/Configuration.mdo"), model);
+      Path configuration = root.resolve("Основа.Надстройка/src/Configuration/Configuration.mdo");
+      setMapping(configuration, false);
+      Path adopted = EdtBorrow.borrowObject(original, configuration, model);
 
       assertThat(withoutUuids(adopted))
           .isEqualTo(withoutUuids(root.resolve("ожидаемое/ExchangePlans/ПланОбмена1/ПланОбмена1.mdo")));

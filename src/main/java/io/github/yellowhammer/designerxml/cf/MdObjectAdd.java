@@ -36,8 +36,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class MdObjectAdd {
+
+  // В эталоне эти поля заполнены для проверки переводов. У нового справочника они пусты.
+  private static final Pattern CATALOG_PRESENTATIONS = Pattern.compile(
+    "(?s)<(ObjectPresentation|ExtendedObjectPresentation|ListPresentation|ExtendedListPresentation|Explanation)>"
+      + ".*?</\\1>");
 
   private MdObjectAdd() {
   }
@@ -117,6 +123,7 @@ public final class MdObjectAdd {
     for (Map.Entry<String, String> file : files.entrySet()) {
       String text = file.getValue();
       if (type == MdObjectAddType.CATALOG && file.getKey().equals(description)) {
+        text = CATALOG_PRESENTATIONS.matcher(text).replaceAll("<$1/>");
         text = applyCatalogSynonym(text, name, catalogSynonymRu, catalogSynonymEmpty);
       }
       // Эталон снят в режиме совместимости 8.3.12: форма объявляет пространства имён по режиму конфигурации
@@ -138,8 +145,6 @@ public final class MdObjectAdd {
       created.rollback(e);
       throw e;
     }
-    // Состав изменился - служебный файл версий объектов не должен от него отставать
-    ConfigDumpInfoSync.sync(cfRoot);
   }
 
   /**
@@ -197,20 +202,10 @@ public final class MdObjectAdd {
    */
   private static String applyCatalogSynonym(
     String xml, String name, String catalogSynonymRu, boolean catalogSynonymEmpty) {
-    java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?s)<Synonym>.*?</Synonym>").matcher(xml);
     if (catalogSynonymEmpty) {
-      return m.find() ? xml.substring(0, m.start()) + "<Synonym/>" + xml.substring(m.end()) : xml;
+      return xml.replaceFirst("(?s)<Synonym>.*?</Synonym>", "<Synonym/>");
     }
     String ru = catalogSynonymRu == null ? "" : catalogSynonymRu.trim();
-    if (ru.isEmpty() || ru.equals(name)) {
-      return xml;
-    }
-    if (!m.find()) {
-      return xml;
-    }
-    String block = m.group().replaceFirst(
-      "(<v8:content>).*?(</v8:content>)",
-      "$1" + java.util.regex.Matcher.quoteReplacement(ru) + "$2");
-    return xml.substring(0, m.start()) + block + xml.substring(m.end());
+    return ru.isEmpty() || ru.equals(name) ? xml : ScaffoldPropertyEdit.setSynonym(xml, ru, "ru");
   }
 }

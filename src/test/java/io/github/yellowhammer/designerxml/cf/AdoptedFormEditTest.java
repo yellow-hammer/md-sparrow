@@ -35,7 +35,9 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.yellowhammer.designerxml.SchemaVersion;
+import io.github.yellowhammer.edt.EdtBorrow;
 import io.github.yellowhammer.edt.EdtFormCompositionEdit;
+import io.github.yellowhammer.edt.EdtFormContent;
 import io.github.yellowhammer.edt.EdtFormItemPropertyEdit;
 import io.github.yellowhammer.edt.EdtFormItemStructureEdit;
 import io.github.yellowhammer.edt.EdtModel;
@@ -70,6 +72,8 @@ class AdoptedFormEditTest {
       .anySatisfy(attribute -> assertThat(attribute.title).isEqualTo("В расширении"));
     assertThat(savedBase(Files.readString(form))).isEqualTo(savedBase);
 
+    assertThatThrownBy(() -> FormItemStructureEdit.rename(form, version, INHERITED_GROUP_ID, "ДругаяГруппа"))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("заимствован");
     assertThatThrownBy(() -> FormItemStructureEdit.delete(form, version, INHERITED_GROUP_ID))
       .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("заимствован");
     assertThatThrownBy(() -> FormCompositionEdit.deleteCommand(form, version, INHERITED_COMMAND))
@@ -80,9 +84,134 @@ class AdoptedFormEditTest {
     String id = FormItemStructureEdit.add(form, version, INHERITED_GROUP_ID, null, OWN_ITEM);
     FormItemStructureEdit.delete(form, version, id);
     FormCompositionEdit.addAttribute(form, version, OWN_ATTRIBUTE);
+    checkBorrowed(FormContentRead.read(form, version));
     FormCompositionEdit.renameAttribute(form, version, "РабочийРеквизит", "РеквизитРасширения");
     FormCompositionEdit.deleteAttribute(form, version, "РеквизитРасширения");
     assertThat(savedBase(Files.readString(form))).isEqualTo(savedBase);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void заимствуетОтдельныеРеквизитыСПривязкамиИЗависимостями(boolean edt) throws Exception {
+    Path fixture = edt ? Path.of(System.getProperty("fixtures.ssl31edt.root"))
+      : Path.of(System.getProperty("fixtures.ssl31.root"), "src");
+    Path source = fixture.resolve(edt ? "ssl31/src" : "cf");
+    Path extension = fixture.resolve(edt ? "ssl31._ДемоПустоеРасширение/src" : "cfe/_ДемоПустоеРасширение");
+    String config = edt ? "Configuration/Configuration.mdo" : "Configuration.xml";
+    Path main = source.resolve(config);
+    Path target = temp.resolve(config);
+    Files.createDirectories(target.getParent());
+    Files.copy(extension.resolve(config), target);
+    String order = "Documents/_ДемоЗаказПокупателя";
+    Path document = source.resolve(order + (edt ? "/_ДемоЗаказПокупателя.mdo" : ".xml"));
+    SchemaVersion version = SchemaVersion.V2_20;
+    Path owner = edt ? EdtBorrow.borrowObject(document, target, EdtModel.bundled(), "ФормаДокумента")
+      : CfeBorrow.borrowObject(document, target, version, "ФормаДокумента");
+    Path form = temp.resolve(order + "/Forms/ФормаДокумента/" + (edt ? "Form.form" : "Ext/Form.xml"));
+    Path base = edt ? form.resolveSibling("BaseForm/Form.form") : form;
+    String original = Files.readString(source.resolve(temp.relativize(form)));
+    String before = Files.readString(form);
+    byte[] configBefore = Files.readAllBytes(target);
+    byte[] ownerBefore = Files.readAllBytes(owner);
+    String name = "КомментарийАдресаДоставки";
+    assertThat(BorrowedFormAttribute.borrow(form, target, main, name, version)).isEqualTo("1000001");
+    assertThat(Files.readAllBytes(target)).isEqualTo(configBefore);
+    assertThat(Files.readAllBytes(owner)).isEqualTo(ownerBefore);
+    String link = edt ? "<segments>" + name + "</segments>" : "<DataPath>" + name + "</DataPath>";
+    String after = Files.readString(form);
+    String snapshot = edt ? Files.readString(base) : savedBase(after);
+    assertThat(snapshot).containsOnlyOnce(link).contains("1000001", edt ? "<savedData>true" : "<SavedData>true");
+    assertThat(after).contains(link).doesNotContain("Объект.СтатусЗаказа");
+    if (edt) {
+      assertThat(after).isEqualTo(snapshot);
+    }
+    String stripped = edt
+      ? after.replaceAll("(?s)  <attributes>.*?</attributes>\\R| +<dataPath .*?</dataPath>\\R", "")
+      : after.replaceAll("(?s)<Attributes>.*?</Attributes>", "<Attributes/>")
+        .replaceAll("\\t+<DataPath>[^<]+</DataPath>\\R", "");
+    assertThat(stripped).isEqualTo(before);
+    for (String invalid : List.of(name.toLowerCase(java.util.Locale.ROOT), "НетТакогоРеквизита", "Объект.Дата")) {
+      assertThatThrownBy(() -> BorrowedFormAttribute.borrow(form, target, main, invalid, version))
+        .isInstanceOf(IllegalArgumentException.class);
+    }
+    assertThat(Files.readString(form)).isEqualTo(after);
+    assertThat(BorrowedFormAttribute.borrow(form, target, main, "ВзаимодействиеОснование", version))
+      .isEqualTo("1000002");
+    assertThat(Files.readString(target)).contains("ЗапланированноеВзаимодействие", "ТелефонныйЗвонок",
+      "Встреча", "ЭлектронноеПисьмоВходящее", "ЭлектронноеПисьмоИсходящее");
+    assertThat(BorrowedFormAttribute.borrow(form, target, main, "Объект", version)).isEqualTo("1000003");
+    assertThat(Files.readString(form)).contains("Объект.СтатусЗаказа", "Объект.СчетаНаОплату.Счет");
+    assertThat(Files.readString(owner)).contains("СтатусЗаказа", "СчетаНаОплату", "КонтактноеЛицо")
+      .doesNotContain("ДоменноеИмяСервера");
+    assertThat(Files.readString(target)).contains("ДенежнаяСуммаНеотрицательная", "_ДемоСтатусыЗаказовПокупателей");
+    assertThat(Files.readString(source.resolve(temp.relativize(form)))).isEqualTo(original);
+    assertThatThrownBy(() -> BorrowedFormAttribute.borrow(base, target, main, name, version))
+      .isInstanceOf(IllegalArgumentException.class);
+
+    String withListOwnerForm = Files.readString(form);
+    if (edt) {
+      EdtBorrow.borrowObject(document, target, EdtModel.bundled(), "ФормаСписка");
+    } else {
+      CfeBorrow.borrowObject(document, target, version, "ФормаСписка");
+    }
+    Path list = temp.resolve(order + "/Forms/ФормаСписка/" + (edt ? "Form.form" : "Ext/Form.xml"));
+    assertThat(BorrowedFormAttribute.borrow(list, target, main, "Список", version)).isEqualTo("1000001");
+    assertThat(Files.readString(list)).contains("Список.DefaultPicture", "Список.Организация")
+      .doesNotContain("CommonPicture.Скрепка");
+    assertThat(Files.readString(target)).contains("НаличиеФайлов", "ВладелецПрисоединенныхФайлов");
+    if (edt) {
+      String settings = "Attributes/Список/ExtInfo/ListSettings.dcss";
+      byte[] expected = Files.readAllBytes(source.resolve(temp.relativize(list)).resolveSibling(settings));
+      assertThat(Files.readAllBytes(list.resolveSibling(settings))).isEqualTo(expected);
+      assertThat(Files.readAllBytes(list.resolveSibling("BaseForm/" + settings))).isEqualTo(expected);
+    } else {
+      assertThat(Files.readString(list)).containsSubsequence("<DataPath>Список</DataPath>", "<RowPictureDataPath>");
+    }
+    String option = "_ДемоИспользоватьНесколькоОрганизаций";
+    String optionPath = option + (edt ? "/" + option + ".mdo" : ".xml");
+    Path functionalOption = temp.resolve("FunctionalOptions").resolve(optionPath);
+    Path constant = temp.resolve("Constants").resolve(optionPath);
+    assertThat(functionalOption).doesNotExist();
+    assertThat(constant).doesNotExist();
+    String ownerWithList = Files.readString(owner);
+    assertThat(BorrowedFormAttribute.borrow(list, target, main, "Организация", version)).isEqualTo("1000002");
+    assertThat(Files.readString(owner)).isEqualTo(ownerWithList);
+    String reference = "FunctionalOption." + option;
+    String storage = "Constant." + option;
+    String configAfter = Files.readString(target);
+    assertThat(configAfter).containsOnlyOnce(edt ? reference : "<FunctionalOption>" + option + "</FunctionalOption>")
+      .containsOnlyOnce(edt ? storage : "<Constant>" + option + "</Constant>");
+    assertThat(Files.readString(functionalOption)).contains(storage).doesNotContain("privilegedGetMode", "PrivilegedGetMode", "<Content>", "<content>");
+    if (edt) {
+      assertThat(Files.readString(functionalOption)).contains("<location>Checked</location>");
+      assertThat(Files.readString(constant)).containsSubsequence("<typeExtension>", "<state>Checked</state>",
+        "<type>Boolean</type>");
+      assertThat(Files.readString(list)).containsOnlyOnce(reference);
+      assertThat(Files.readString(list.resolveSibling("BaseForm/Form.form"))).containsOnlyOnce(reference);
+    } else {
+      assertThat(Files.readString(constant)).contains("<v8:Type>xs:boolean</v8:Type>");
+      assertThat(Files.readString(list)).containsSubsequence(reference, "<BaseForm", reference);
+    }
+    assertThat(Files.readString(form)).isEqualTo(withListOwnerForm);
+  }
+
+  @Test
+  void designerInsertsVisibilityBeforeButtonProperties() throws Exception {
+    Path source = Path.of(System.getProperty("fixtures.ssl31.root"), "src/cfe/_ДемоРасширение",
+      COMMON_FORM, "Ext/Form.xml");
+    Path form = Files.copy(source, temp.resolve("Form.xml"));
+    String original = Files.readString(source);
+    var change = new FormItemPropertyChangeDto();
+    change.itemId = "51";
+    change.property = "Visible";
+    change.value = "false";
+    FormItemPropertyEdit.apply(form, SchemaVersion.V2_20, List.of(change));
+
+    String updated = Files.readString(form);
+    int position = original.indexOf("<DefaultButton>", original.indexOf("id=\"51\""));
+    assertThat(position).isPositive();
+    assertThat(updated).isEqualTo(original.substring(0, position) + "<Visible>false</Visible>"
+        + original.substring(original.lastIndexOf("</Type>", position) + "</Type>".length()));
   }
 
   @Test
@@ -137,6 +266,8 @@ class AdoptedFormEditTest {
     EdtFormItemPropertyEdit.apply(form, model, List.of(hiddenGroup()));
     assertThat(Files.readString(form)).contains("В расширении");
 
+    assertThatThrownBy(() -> EdtFormItemStructureEdit.rename(form, model, INHERITED_GROUP_ID, "ДругаяГруппа"))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("заимствован");
     assertThatThrownBy(() -> EdtFormItemStructureEdit.delete(form, model, INHERITED_GROUP_ID))
       .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("заимствован");
     assertThatThrownBy(() -> EdtFormCompositionEdit.deleteCommand(form, model, INHERITED_COMMAND))
@@ -154,9 +285,18 @@ class AdoptedFormEditTest {
     String id = EdtFormItemStructureEdit.add(form, model, INHERITED_GROUP_ID, null, OWN_ITEM);
     EdtFormItemStructureEdit.delete(form, model, id);
     EdtFormCompositionEdit.addAttribute(form, model, OWN_ATTRIBUTE);
+    checkBorrowed(EdtFormContent.read(form, model));
     EdtFormCompositionEdit.renameAttribute(form, model, "РабочийРеквизит", "РеквизитРасширения");
     EdtFormCompositionEdit.deleteAttribute(form, model, "РеквизитРасширения");
     assertThat(Files.readAllBytes(base)).isEqualTo(originalBase);
+  }
+
+  private static void checkBorrowed(FormContentDto form) {
+    assertThat(form.adopted).isTrue();
+    assertThat(form.items).anyMatch(item -> Boolean.TRUE.equals(item.borrowed));
+    assertThat(form.attributes).anyMatch(a -> Boolean.TRUE.equals(a.borrowed))
+      .anyMatch(a -> "РабочийРеквизит".equals(a.name) && a.borrowed == null);
+    assertThat(form.commands).anyMatch(c -> INHERITED_COMMAND.equals(c.name) && Boolean.TRUE.equals(c.borrowed));
   }
 
   @Test
@@ -175,8 +315,24 @@ class AdoptedFormEditTest {
       {"name":"РабочаяКоманда"}
       """;
 
-    assertThat(FormCompositionEdit.addAttribute(designer, SchemaVersion.V2_20, OWN_ATTRIBUTE)).isEqualTo("1000000");
-    assertThat(FormCompositionEdit.addCommand(designer, SchemaVersion.V2_20, command)).isEqualTo("1000000");
+    assertThat(FormCompositionEdit.addAttribute(designer, SchemaVersion.V2_20, OWN_ATTRIBUTE)).isEqualTo("1000001");
+    assertThat(FormCompositionEdit.addCommand(designer, SchemaVersion.V2_20, command)).isEqualTo("1000001");
+    String input = """
+      {"input":"ПолеПроверки","dataPath":"РабочийРеквизит"}
+      """;
+    String missing = input.replace("РабочийРеквизит", "ЧужойРеквизит");
+    String before = Files.readString(designer);
+    assertThatThrownBy(() -> FormItemStructureEdit.add(designer, SchemaVersion.V2_20, null, null, missing))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("нет реквизита");
+    assertThat(Files.readString(designer)).isEqualTo(before);
+    String field = FormItemStructureEdit.add(designer, SchemaVersion.V2_20, null, null, input);
+    FormItemPropertyChangeDto title = new FormItemPropertyChangeDto();
+    title.itemId = field;
+    title.property = "Title";
+    title.value = "Итог";
+    FormItemPropertyEdit.apply(designer, SchemaVersion.V2_20, List.of(title));
+    assertThat(Files.readString(designer)).containsSubsequence("<DataPath>", "<Title>",
+      "<ExtendedEditMultipleValues>true</ExtendedEditMultipleValues>", "<ContextMenu");
 
     Path edt = temp.resolve("Form.form");
     Path base = Files.createDirectories(temp.resolve("BaseForm")).resolve("Form.form");
@@ -188,8 +344,14 @@ class AdoptedFormEditTest {
     Files.writeString(base, emptyEdtForm);
     EdtModel model = EdtModel.bundled();
 
-    assertThat(EdtFormCompositionEdit.addAttribute(edt, model, OWN_ATTRIBUTE)).isEqualTo("1000000");
-    assertThat(EdtFormCompositionEdit.addCommand(edt, model, command)).isEqualTo("1000000");
+    assertThat(EdtFormCompositionEdit.addAttribute(edt, model, OWN_ATTRIBUTE)).isEqualTo("1000001");
+    assertThat(EdtFormCompositionEdit.addCommand(edt, model, command)).isEqualTo("1000001");
+    String beforeEdt = Files.readString(edt);
+    assertThatThrownBy(() -> EdtFormItemStructureEdit.add(edt, model, null, null, missing))
+      .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("нет реквизита");
+    assertThat(Files.readString(edt)).isEqualTo(beforeEdt);
+    EdtFormItemStructureEdit.add(edt, model, null, null, input);
+    assertThat(Files.readString(edt)).contains("<extendedEditMultipleValues>true</extendedEditMultipleValues>");
     assertThat(Files.readString(base)).isEqualTo(emptyEdtForm);
   }
 
