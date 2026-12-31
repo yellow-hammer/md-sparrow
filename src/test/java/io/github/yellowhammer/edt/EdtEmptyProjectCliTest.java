@@ -182,6 +182,36 @@ class EdtEmptyProjectCliTest {
       assertThat(contentCommands(model)).containsExactlyInAnyOrder(
           "Catalog._ДемоПартнеры.StandardCommand.OpenList",
           "Catalog._ДемоКонтактныеЛицаПартнеров.StandardCommand.OpenList");
+      assertThat(model.getAsJsonArray("commandDefaults").asList()).map(JsonElement::getAsJsonObject)
+          .filteredOn(item -> "Catalog._ДемоКонтактныеЛицаПартнеров.StandardCommand.OpenList"
+              .equals(item.get("command").getAsString()))
+          .singleElement().satisfies(item ->
+              assertThat(item.get("presentation").getAsString()).isEqualTo("Демо: Контактные лица"));
+    }
+  }
+
+  @Test
+  void командыРасширенияСовпадаютСКонфигуратором() throws IOException {
+    Path xml = Path.of(System.getProperty("fixtures.ssl31.root"), "src", "cfe", "_ДемоРасширение",
+        "Subsystems", "_ДемоРасширение.xml");
+    Path mdo = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31._ДемоРасширение", "src",
+        "Subsystems", "_ДемоРасширение", "_ДемоРасширение.mdo");
+    String op = "cf-md-subsystem-command-interface-get";
+    for (JsonObject model : List.of(
+        readJson(Map.of("op", op, "objectXml", xml.toString(), "schemaVersion", "V2_20")).getAsJsonObject(),
+        readJson(Map.of("op", op, "objectXml", mdo.toString())).getAsJsonObject())) {
+      String report = "Report._ДемоОстаткиТоваровРасширение.Command._ДемоОстаткиТоваров";
+      assertThat(contentCommands(model)).containsExactlyInAnyOrder(report,
+          "CommonCommand._ДемоПанельОтчетовРасширение", "CommonCommand._ДемоДополнительныеОбработкиРасширение",
+          "DataProcessor._ДемоЗаполнениеКонтрагентовРасширение.StandardCommand.Open");
+      assertThat(model.getAsJsonArray("commandDefaults").asList()).hasSize(4)
+          .map(JsonElement::getAsJsonObject)
+          .filteredOn(item -> report.equals(item.get("command").getAsString()))
+          .singleElement().satisfies(item -> {
+            assertThat(item.get("group").getAsString()).isEqualTo("NavigationPanelOrdinary");
+            assertThat(item.get("presentation").getAsString()).isEqualTo("Демо: Остатки товаров (из расширения)");
+            assertThat(item.get("common").getAsBoolean()).isTrue();
+          });
     }
   }
 
@@ -191,7 +221,8 @@ class EdtEmptyProjectCliTest {
     for (JsonObject model : bspInterfaces(section)) {
       String processor = "DataProcessor.ЗамерСкоростиОткрытияФорм";
       assertThat(contentCommands(model))
-          .contains("DataProcessor.ПроверкаБСППередСборкой.StandardCommand.Open",
+          .contains(processor + ".Command.ЗамерСкоростиОткрытияФорм",
+              "DataProcessor.ПроверкаБСППередСборкой.StandardCommand.Open",
               "CommonCommand._ДемоПанельОтчетовИнструментыРазработчика")
           .doesNotContain(processor + ".StandardCommand.Open");
       for (String key : List.of("visibility", "placement", "order")) {
@@ -201,7 +232,7 @@ class EdtEmptyProjectCliTest {
       }
     }
     for (JsonObject model : bspInterfaces(section + "/Subsystems/ВариантыОтчетов")) {
-      assertThat(contentCommands(model)).isEmpty();
+      assertThat(contentCommands(model)).containsExactly("DataProcessor.ПереносВариантовОтчетов.Command.ПереносВариантовОтчетов");
     }
   }
 

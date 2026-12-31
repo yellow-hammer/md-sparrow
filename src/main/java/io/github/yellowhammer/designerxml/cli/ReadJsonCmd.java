@@ -536,13 +536,14 @@ final class ReadJsonCmd implements Callable<Integer> {
           EdtLayout.isObjectFile(subsystemXml)
             ? EdtSubsystemCommandInterface.read(subsystemXml)
             : SubsystemCommandInterfaceFile.read(subsystemXml));
-        // Стандартные команды состава видны и без файла настроек, как в конфигураторе
         boolean configuration = subsystemXml.endsWith(CfLayout.CONFIGURATION_XML)
             || subsystemXml.endsWith(EdtLayout.CONFIGURATION_MDO);
-        java.util.List<String> commands = configuration ? java.util.List.of()
-            : SubsystemCommandInterfaceFile.contentCommands(subsystemXml, readObject(subsystemXml, p).contentRefs);
-        model.put("contentCommands", commands);
-        var defaults = SubsystemCommandInterfaceFile.commandDefaults(subsystemXml, commands);
+        java.util.List<SubsystemCommandInterfaceFile.DefaultCommand> defaults = configuration ? java.util.List.of()
+            : SubsystemCommandInterfaceFile.defaultsForContent(subsystemXml,
+                EdtLayout.isObjectFile(subsystemXml) ? null : p.version(), readObject(subsystemXml, p).contentRefs);
+        model.put("contentCommands", defaults.stream().map(SubsystemCommandInterfaceFile.DefaultCommand::command)
+            .filter(command -> !command.endsWith(".StandardCommand.Create")
+                && !command.endsWith(".StandardCommand.CreateFolder")).toList());
         model.put("commandDefaults", defaults);
         if (p.roles != null) {
           model.put("allowedCommands", SubsystemCommandInterfaceFile.allowedCommands(subsystemXml, defaults, p.roles));

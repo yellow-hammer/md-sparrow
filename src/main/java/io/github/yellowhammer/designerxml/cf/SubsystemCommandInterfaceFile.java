@@ -24,6 +24,7 @@ package io.github.yellowhammer.designerxml.cf;
 import io.github.yellowhammer.designerxml.SchemaVersion;
 import io.github.yellowhammer.edt.EdtLayout;
 import io.github.yellowhammer.edt.EdtObjectReader;
+import jakarta.xml.bind.JAXBException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -343,6 +344,35 @@ public final class SubsystemCommandInterfaceFile {
   }
 
   /**
+   * @param subsystem файл подсистемы
+   * @param version версия выгрузки или null для 1C:EDT
+   * @param refs состав подсистемы
+   * @return стандартные и самостоятельные команды объектов до применения настроек видимости
+   * @throws IOException если файл объекта не читается
+   * @throws JAXBException если объект не соответствует версии выгрузки
+   */
+  public static List<DefaultCommand> defaultsForContent(Path subsystem, SchemaVersion version, List<String> refs)
+      throws IOException, JAXBException {
+    boolean edt = EdtLayout.isObjectFile(subsystem);
+    Path root = configurationRoot(subsystem, edt);
+    if (root == null) {
+      return commandDefaults(subsystem, contentCommands(subsystem, refs));
+    }
+    var sources = FormGlobalCommands.collectOwners(root, edt, version, refs);
+    var defaults = commandDefaults(subsystem, contentCommands(subsystem, sources.openable()));
+    for (var command : sources.standaloneCommands()) {
+      String title = command.title();
+      if (title == null || title.isBlank()) {
+        title = command.name().substring(command.name().lastIndexOf('.') + 1);
+      }
+      String group = command.group();
+      defaults.add(new DefaultCommand(command.name(),
+        group == null || group.isBlank() ? "NavigationPanelOrdinary" : group, true, title));
+    }
+    return defaults;
+  }
+
+  /**
    * Добавляет к командам открытия команды создания в панели действий.
    * Файл настроек содержит только отличия от автоматического состава.
    *
@@ -418,12 +448,15 @@ public final class SubsystemCommandInterfaceFile {
       for (DefaultCommand entry : commands) {
         String command = entry.command();
         String[] parts = command.split("[.]");
-        var kind = RoleRightsCatalog.kind(parts[0]);
-        String right = command.endsWith(".Create") || command.endsWith(".CreateFolder") ? "InteractiveInsert" : "View";
+        boolean own = parts.length == 4 && "Command".equals(parts[2]);
+        var kind = RoleRightsCatalog.kind(own ? "CommonCommand" : parts[0]);
+        boolean creation = parts.length == 4 && "StandardCommand".equals(parts[2])
+          && ("Create".equals(parts[3]) || "CreateFolder".equals(parts[3]));
+        String right = creation ? "InteractiveInsert" : "View";
         if (kind == null || !kind.rights().contains(right)) {
           continue;
         }
-        var values = objects.getOrDefault(parts[0] + "." + parts[1], Map.of());
+        var values = objects.getOrDefault(own ? command : parts[0] + "." + parts[1], Map.of());
         boolean granted = values.getOrDefault(right, rights.setForNewObjects
           && kind.requires().getOrDefault(right, List.of()).stream().noneMatch(r -> Boolean.FALSE.equals(values.get(r))));
         if (granted) {
@@ -459,7 +492,7 @@ public final class SubsystemCommandInterfaceFile {
 
   private static String presentation(Map<String, String> labels, String fallback) {
     String value = LocalStrings.pick(labels);
-    return value == null || value.isBlank() ? fallback : value;
+    return value == null || value.isBlank() ? fallback : value.trim();
   }
 
   private static boolean standardCommandsEnabled(Path root, boolean edt, String kind, String name) {

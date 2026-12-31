@@ -93,6 +93,33 @@ public record FormGlobalCommands(
       () -> new Collector().collect(configuration.toAbsolutePath().normalize(), version));
   }
 
+  record SubsystemSources(List<String> openable, List<Command> standaloneCommands) {
+  }
+
+  /** Для подсистемы достаточно прочитать владельцев из её состава. */
+  static SubsystemSources collectOwners(Path root, boolean edt, SchemaVersion version, List<String> refs)
+      throws IOException, JAXBException {
+    Collector collector = new Collector();
+    Path configuration = root.resolve(edt ? EdtLayout.CONFIGURATION_MDO : CfLayout.CONFIGURATION_XML);
+    boolean hasReportForm = hasReportForm(configuration, edt);
+    for (String ref : new LinkedHashSet<>(refs)) {
+      int dot = ref.indexOf('.');
+      if (dot <= 0 || dot == ref.length() - 1) {
+        continue;
+      }
+      String kind = ref.substring(0, dot);
+      if (OWNERS.contains(kind) && !"DefinedType".equals(kind)) {
+        collector.collectOwner(root, edt, version, kind, ref.substring(dot + 1), hasReportForm);
+      }
+    }
+    return new SubsystemSources(List.copyOf(collector.synonyms.keySet()),
+      collector.commands.stream().filter(command -> command.types().isEmpty()).toList());
+  }
+
+  private static boolean hasReportForm(Path configuration, boolean edt) {
+    return !XmlElementTextReader.read(configuration, edt ? "defaultReportForm" : "DefaultReportForm").isBlank();
+  }
+
   private static final class Collector {
     private final Map<String, String> synonyms = new LinkedHashMap<>();
     private final List<Command> commands = new ArrayList<>();
@@ -144,24 +171,10 @@ public record FormGlobalCommands(
         }
         collectPlacement(key, edt ? EdtSubsystemCommandInterface.read(file) : SubsystemCommandInterfaceFile.read(file));
       }
-      boolean hasReportForm = !XmlElementTextReader.read(configuration, edt ? "defaultReportForm" : "DefaultReportForm").isBlank();
+      boolean hasReportForm = hasReportForm(configuration, edt);
       for (String kind : OWNERS) {
         for (String name : objects.getOrDefault(kind, List.of())) {
-          Cancellation.checkpoint();
-          if (name.contains("/") || name.contains("\\") || name.contains(".")) {
-            continue;
-          }
-          Path file = (edt ? EdtLayout.objectMdo(root, kind, name)
-            : CfObjectPathResolver.objectXml(root, kind, name)).orElse(null);
-          if (file == null || !Files.isRegularFile(file)) {
-            continue;
-          }
-          String ref = kind + "." + name;
-          if (edt) {
-            collectEdt(file, ref, kind, hasReportForm);
-          } else {
-            collectXml(file, ref, kind, version, hasReportForm);
-          }
+          collectOwner(root, edt, version, kind, name, hasReportForm);
         }
       }
       for (String command : SubsystemCommandInterfaceFile.contentCommands(configuration, List.copyOf(synonyms.keySet()))) {
@@ -186,6 +199,25 @@ public record FormGlobalCommands(
         Collections.unmodifiableMap(sections), Collections.unmodifiableMap(sectionTitles),
         Collections.unmodifiableMap(sectionPictures),
         Collections.unmodifiableMap(defined), List.copyOf(hierarchical), List.copyOf(nonPosting));
+    }
+
+    private void collectOwner(Path root, boolean edt, SchemaVersion version, String kind, String name,
+                              boolean hasReportForm) throws IOException, JAXBException {
+      Cancellation.checkpoint();
+      if (name.contains("/") || name.contains("\\") || name.contains(".")) {
+        return;
+      }
+      Path file = (edt ? EdtLayout.objectMdo(root, kind, name)
+        : CfObjectPathResolver.objectXml(root, kind, name)).orElse(null);
+      if (file == null || !Files.isRegularFile(file)) {
+        return;
+      }
+      String ref = kind + "." + name;
+      if (edt) {
+        collectEdt(file, ref, kind, hasReportForm);
+      } else {
+        collectXml(file, ref, kind, version, hasReportForm);
+      }
     }
 
     private void collectPlacement(String section, SubsystemCommandInterfaceFile.Dto model) {
