@@ -40,6 +40,7 @@ import javax.xml.stream.XMLStreamException;
 import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.CfObjectPathResolver;
 import io.github.yellowhammer.designerxml.cf.DocumentJournalReferences;
+import io.github.yellowhammer.designerxml.cf.MetadataReferenceGuard;
 import io.github.yellowhammer.designerxml.cf.ObjectSelfReferences;
 import io.github.yellowhammer.designerxml.cf.UiLabels;
 import io.github.yellowhammer.designerxml.staging.WriteSession;
@@ -114,6 +115,7 @@ public final class EdtObjectMutations {
     String configuration = object.replaced(reference(objectType, newName));
     String original = Files.readString(objectMdo, StandardCharsets.UTF_8);
     String description = renamed(original, objectType, oldName, newName);
+    MetadataReferenceGuard.ensureUnused(objectMdo, null);
     if ("ExternalDataSource".equals(objectType)) {
       renameTableParents(objectDir, original, oldName, newName);
     }
@@ -213,6 +215,7 @@ public final class EdtObjectMutations {
       throws IOException {
     Located object = locate(configurationMdo, objectMdo, objectType, name);
     DocumentJournalReferences.ensureUnused(objectMdo, null);
+    MetadataReferenceGuard.ensureUnused(objectMdo, null);
     // Сначала состав, потом файлы: как у выгрузки
     Files.writeString(configurationMdo, object.removed(), StandardCharsets.UTF_8);
     deleteDirectory(objectMdo.getParent());

@@ -43,6 +43,7 @@ import io.github.yellowhammer.designerxml.cf.CatalogNameConstraints;
 import io.github.yellowhammer.designerxml.cf.ChildNodeNames;
 import io.github.yellowhammer.designerxml.cf.ConfigurationLanguage;
 import io.github.yellowhammer.designerxml.cf.DocumentJournalReferences;
+import io.github.yellowhammer.designerxml.cf.MetadataReferenceGuard;
 import io.github.yellowhammer.designerxml.staging.WriteSession;
 import io.github.yellowhammer.edt.EdtObjectRegions.Region;
 
@@ -169,6 +170,7 @@ public final class EdtChildMutations {
       return;
     }
     var journals = attribute ? DocumentJournalReferences.prepare(objectMdo, oldName, newName) : null;
+    checkReferences(objectMdo, owner, ownerName, feature, oldName);
     edit(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       Region node = requireChild(xml, parent, feature, oldName);
@@ -199,6 +201,7 @@ public final class EdtChildMutations {
     if (owner == null && "attributes".equals(feature)) {
       DocumentJournalReferences.ensureUnused(objectMdo, name);
     }
+    checkReferences(objectMdo, owner, ownerName, feature, name);
     editAll(objectMdo, xml -> {
       Region parent = owner == null ? null : requireChild(xml, null, owner, ownerName);
       Region node = requireChild(xml, parent, feature, name);
@@ -600,6 +603,19 @@ public final class EdtChildMutations {
       siblings.put(feature, parent.list(feature).stream().map(EdtObjectReader.EdtNode::name).toList());
     }
     ChildNodeNames.check(root.kind(), kind, name, keep, siblings, "tabularSections".equals(owner));
+  }
+
+  private static void checkReferences(Path objectMdo, String owner, String ownerName, String feature, String name)
+      throws IOException {
+    String path = switch (feature) {
+      case "attributes" -> (owner == null ? "" : "TabularSection." + ownerName + ".") + "Attribute." + name;
+      case "dimensions" -> "Dimension." + name;
+      case "tabularSections" -> "TabularSection." + name;
+      default -> null;
+    };
+    if (path != null && (owner == null || "tabularSections".equals(owner))) {
+      MetadataReferenceGuard.ensureUnused(objectMdo, path);
+    }
   }
 
   private static void requireName(String name) {
