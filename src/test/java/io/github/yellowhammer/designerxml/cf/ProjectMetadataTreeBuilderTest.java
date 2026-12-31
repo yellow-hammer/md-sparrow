@@ -78,6 +78,33 @@ class ProjectMetadataTreeBuilderTest {
   }
 
   @Test
+  void rootSubsystemNeverUsesNestedNamesake(@TempDir Path project) throws Exception {
+    Path source = Ssl31SubmodulePaths.configurationXml();
+    Path root = Files.createDirectories(project.resolve("src/cf/Subsystems"));
+    Files.copy(source, root.getParent().resolve(source.getFileName()));
+    List<String> names = ConfigurationChildObjectLister.listNames(source, SchemaVersion.V2_20, "Subsystem");
+    String name = names.getLast();
+    String file = name + ".xml";
+    Path original = source.getParent().resolve("Subsystems").resolve(file);
+    Path nested = Files.createDirectories(root.resolve(names.getFirst()).resolve("Subsystems")).resolve(file);
+    Files.copy(original, nested);
+    assertThat(CfObjectPathResolver.subsystemXml(root.getParent(), name)).contains(nested);
+    assertThat(CfObjectPathResolver.objectXml(root.getParent(), "Subsystem", name)).isEmpty();
+
+    Path direct = Files.copy(original, root.resolve(file));
+    assertThat(CfObjectPathResolver.subsystemXml(root.getParent(), name)).contains(direct);
+    var main = ProjectMetadataTreeBuilder.build(project).sources().getFirst();
+    var common = main.groups().stream().filter(g -> "common".equals(g.id())).findFirst().orElseThrow();
+    var item = subgroupItems(common, "common_subsystem").stream()
+      .filter(s -> name.equals(s.name())).findFirst().orElseThrow();
+    assertThat(project.resolve(item.relativePath())).isEqualTo(direct);
+
+    Files.delete(direct);
+    Files.copy(original, Files.createDirectories(root.resolve(names.get(1)).resolve("Subsystems")).resolve(file));
+    assertThat(CfObjectPathResolver.subsystemXml(root.getParent(), name)).isEmpty();
+  }
+
+  @Test
   void ssl31OpenTargetsFollowDumpLayout() throws Exception {
     Path project = Ssl31SubmodulePaths.projectRoot();
     var dto = ProjectMetadataTreeBuilder.build(project);

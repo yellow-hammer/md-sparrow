@@ -93,6 +93,43 @@ class EdtPropertiesMatchDesignerTest {
     return nodes == null ? List.of() : nodes.stream().map(node -> node.name).toList();
   }
 
+  @Test
+  void serviceChildrenAndHandlersMatchTheirParents() throws Exception {
+    boolean multipleMethods = false;
+    boolean parameters = false;
+    boolean noParameters = false;
+    for (String folder : List.of("HTTPServices", "WebServices")) {
+      try (var files = Files.newDirectoryStream(designerCf.resolve(folder), "*.xml")) {
+        for (Path xml : files) {
+          var designer = MdObjectStructureRead.read(xml, SchemaVersion.V2_20);
+          String name = designer.internalName;
+          var edt = EdtObjectStructure.read(edtSource.resolve(folder).resolve(name).resolve(name + ".mdo"), model);
+          assertThat(edt.urlTemplates).isEqualTo(designer.urlTemplates);
+          assertThat(edt.operations).isEqualTo(designer.operations);
+          assertThat(edt.urlTemplateMethods).isEqualTo(designer.urlTemplateMethods);
+          assertThat(edt.operationParameters).isEqualTo(designer.operationParameters);
+          assertThat(edt.operationHandlers).isEqualTo(designer.operationHandlers);
+          assertThat(designer.urlTemplateMethods.keySet()).containsExactlyElementsOf(designer.urlTemplates);
+          assertThat(designer.operationParameters.keySet()).containsExactlyElementsOf(designer.operations);
+          for (var methods : designer.urlTemplateMethods.values()) {
+            multipleMethods |= methods.stream().filter(m -> !m.handler().isBlank()).count() > 1;
+          }
+          for (String operation : designer.operations) {
+            if (designer.operationParameters.get(operation).isEmpty()) {
+              noParameters = true;
+            } else {
+              assertThat(designer.operationHandlers.get(operation)).isNotBlank();
+              parameters = true;
+            }
+          }
+        }
+      }
+    }
+    assertThat(multipleMethods).isTrue();
+    assertThat(parameters).isTrue();
+    assertThat(noParameters).isTrue();
+  }
+
   /** Значения свойств узла, которые сверяются между форматами. */
   private static String nodeState(MdNamedPropertyDto node) {
     StringBuilder state = new StringBuilder(node.name);

@@ -57,8 +57,8 @@ public final class CfObjectPathResolver {
   /**
    * Каталог выгрузки для типа объекта: {@code "Catalog"} - {@code "Catalogs"} и так далее.
    *
-   * <p>Подсистемы в таблице тоже есть, но вложенные лежат внутри родителя: путь к ним
-   * ищет {@link #subsystemXml}, а по таблице находится только каталог верхнего уровня.
+   * <p>Состав конфигурации включает только корневые подсистемы. Вложенные читает
+   * {@link SubsystemTreeBuilder} по составу и каталогу родителя.
    */
   private static final Map<String, String> SUBDIR_BY_TYPE = Map.ofEntries(
     Map.entry("Subsystem", "Subsystems"),
@@ -121,24 +121,32 @@ public final class CfObjectPathResolver {
     if (name == null || name.isEmpty()) {
       return Optional.empty();
     }
-    if ("Subsystem".equals(objectType)) {
-      return subsystemXml(cfRoot, name);
-    }
     String subdir = SUBDIR_BY_TYPE.get(objectType);
     return subdir == null ? Optional.empty() : inSubdir(cfRoot, subdir, name);
   }
 
   /**
-   * Подсистема: рекурсивный поиск файла с заданным именем в каталоге {@code Subsystems}.
+   * Поиск подсистемы по короткому имени без пути к родителю.
+   *
+   * @param cfRoot каталог конфигурации
+   * @param name имя подсистемы
+   * @return файл корневой подсистемы или, при его отсутствии, единственной одноимённой вложенной
+   * @throws IOException если каталог не удалось прочитать
    */
   public static Optional<Path> subsystemXml(Path cfRoot, String name) throws IOException {
+    Optional<Path> direct = objectXml(cfRoot, "Subsystem", name);
+    if (direct.isPresent() || name == null || name.isEmpty()) {
+      return direct;
+    }
     Path root = cfRoot.resolve("Subsystems");
     if (!Files.isDirectory(root)) {
       return Optional.empty();
     }
     String fileName = name + ".xml";
     try (Stream<Path> walk = Files.walk(root)) {
-      return walk.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().equals(fileName)).findFirst();
+      var matches = walk.filter(p -> p.getFileName().toString().equals(fileName))
+        .filter(p -> p.getParent().endsWith("Subsystems") && Files.isRegularFile(p)).limit(2).toList();
+      return matches.size() == 1 ? Optional.of(matches.getFirst()) : Optional.empty();
     }
   }
 
