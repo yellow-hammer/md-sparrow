@@ -26,7 +26,6 @@ import io.github.yellowhammer.edt.EdtLayout;
 import io.github.yellowhammer.edt.EdtObjectReader;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -34,28 +33,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
-/**
- * Командный интерфейс подсистемы: {@code <Подсистема>/Ext/CommandInterface.xml}.
- *
- * <p>Схема extrnprops в JAXB-модель не входит; файл регулярный и читается
- * прямой обработкой текста. Запись меняет только блок видимости команд,
- * размещение и порядок остаются как были.
- */
+/** Командный интерфейс подсистемы или конфигурации в отдельном файле CommandInterface.xml. */
 public final class SubsystemCommandInterfaceFile {
-
-  private static final Pattern VISIBILITY_COMMAND = Pattern.compile(
-    "<Command name=\"([^\"]+)\">\\s*<Visibility>\\s*<xr:Common>([^<]+)</xr:Common>(.*?)</Visibility>\\s*</Command>",
-    Pattern.DOTALL);
-  /** Исключение видимости для роли: {@code <xr:Value name="Role.X">true</xr:Value>}. */
-  private static final Pattern ROLE_VALUE = Pattern.compile("<xr:Value name=\"([^\"]+)\">([^<]+)</xr:Value>");
-  private static final Pattern PLACEMENT_COMMAND = Pattern.compile(
-    "<Command name=\"([^\"]+)\">\\s*<CommandGroup>([^<]+)</CommandGroup>"
-      + "(?:\\s*<Placement>([^<]+)</Placement>)?");
-  private static final Pattern SUBSYSTEM_ENTRY = Pattern.compile("<Subsystem>([^<]+)</Subsystem>");
-  private static final Pattern GROUP_ENTRY = Pattern.compile("<Group>([^<]+)</Group>");
 
   private SubsystemCommandInterfaceFile() {
   }
@@ -130,36 +110,40 @@ public final class SubsystemCommandInterfaceFile {
     if (!Files.isRegularFile(file)) {
       return out;
     }
-    String text = Files.readString(file, StandardCharsets.UTF_8);
-    Matcher visibility = VISIBILITY_COMMAND.matcher(section(text, "CommandsVisibility"));
-    while (visibility.find()) {
-      CommandEntry entry = new CommandEntry(visibility.group(1), visibility.group(2).trim());
-      Matcher roles = ROLE_VALUE.matcher(visibility.group(3));
-      while (roles.find()) {
-        entry.roles.add(new RoleValue(unescapeXml(roles.group(1)), roles.group(2).trim()));
-      }
-      out.visibility.add(entry);
-    }
-    Matcher placement = PLACEMENT_COMMAND.matcher(section(text, "CommandsPlacement"));
-    while (placement.find()) {
-      out.placement.add(new CommandEntry(
-        placement.group(1),
-        placement.group(2).trim(),
-        placement.group(3) == null ? "" : placement.group(3).trim()));
-    }
-    Matcher order = PLACEMENT_COMMAND.matcher(section(text, "CommandsOrder"));
-    while (order.find()) {
-      out.order.add(new CommandEntry(order.group(1), order.group(2).trim()));
-    }
-    Matcher subsystems = SUBSYSTEM_ENTRY.matcher(section(text, "SubsystemsOrder"));
-    while (subsystems.find()) {
-      out.subsystemsOrder.add(subsystems.group(1).trim());
-    }
-    Matcher groups = GROUP_ENTRY.matcher(section(text, "GroupsOrder"));
-    while (groups.find()) {
-      out.groupsOrder.add(groups.group(1).trim());
-    }
+    var root = CommandInterfaceSections.root(Files.readString(file));
+    out.visibility = entries(root, "CommandsVisibility");
+    out.placement = entries(root, "CommandsPlacement");
+    out.order = entries(root, "CommandsOrder");
+    entries(root, "SubsystemsOrder").forEach(entry -> out.subsystemsOrder.add(entry.command));
+    entries(root, "GroupsOrder").forEach(entry -> out.groupsOrder.add(entry.command));
     return out;
+  }
+
+  private static List<CommandEntry> entries(XmlTextRegions.Element root, String name) {
+    var result = new ArrayList<CommandEntry>();
+    var section = root.child(name);
+    if (section == null) {
+      return result;
+    }
+    for (var item : section.children) {
+      if (item.local.equals("Group") || item.local.equals("Subsystem")) {
+        result.add(new CommandEntry(item.value().trim(), ""));
+      } else if (item.local.equals("Command")) {
+        String command = item.attributes.get("name");
+        var visibility = item.child("Visibility");
+        if (visibility != null) {
+          var entry = new CommandEntry(command, visibility.value("Common").trim());
+          for (var role : visibility.children("Value")) {
+            entry.roles.add(new RoleValue(role.attributes.get("name"), role.value().trim()));
+          }
+          result.add(entry);
+        } else {
+          String place = name.equals("CommandsPlacement") ? item.value("Placement").trim() : null;
+          result.add(new CommandEntry(command, item.value("CommandGroup").trim(), place));
+        }
+      }
+    }
+    return result;
   }
 
   /**
@@ -243,10 +227,6 @@ public final class SubsystemCommandInterfaceFile {
     void render(StringBuilder block, CommandEntry entry, String eol);
   }
 
-  /** Секции файла в порядке схемы: новый блок встаёт после предыдущей существующей. */
-  private static final List<String> SECTION_ORDER = List.of(
-    "CommandsVisibility", "CommandsPlacement", "CommandsOrder", "SubsystemsOrder", "GroupsOrder");
-
   private static void writeSection(
     Path subsystemXml,
     SchemaVersion version,
@@ -256,92 +236,33 @@ public final class SubsystemCommandInterfaceFile {
   ) throws IOException {
     SupportRules.ensureEditable(subsystemXml);
     Path file = interfacePath(subsystemXml);
-    String eol = "\r\n";
-    String existing = null;
-    if (Files.isRegularFile(file)) {
-      existing = Files.readString(file, StandardCharsets.UTF_8);
-      eol = existing.contains("\r\n") ? "\r\n" : "\n";
+    String xml = Files.isRegularFile(file) ? Files.readString(file) : emptyInterface(version);
+    String eol = XmlLines.newline(xml);
+    var current = entries(CommandInterfaceSections.root(xml), sectionName);
+    String block = renderSection(sectionName, entries, renderer, eol);
+    if (!block.equals(renderSection(sectionName, current, renderer, eol))) {
+      CommandInterfaceSections.write(file, xml, Map.of(sectionName, block));
     }
-    StringBuilder block = new StringBuilder();
-    List<CommandEntry> safeEntries = entries == null ? List.of() : entries;
-    if (!safeEntries.isEmpty()) {
-      block.append('\t').append('<').append(sectionName).append('>').append(eol);
-      for (CommandEntry entry : safeEntries) {
-        if (entry == null || entry.command == null || entry.command.isBlank()) {
-          continue;
-        }
-        renderer.render(block, entry, eol);
-      }
-      block.append('\t').append("</").append(sectionName).append('>').append(eol);
-    }
-    String text;
-    if (existing != null) {
-      int start = existing.indexOf('<' + sectionName + '>');
-      int end = existing.indexOf("</" + sectionName + '>');
-      if (start >= 0 && end >= 0) {
-        int lineStart = existing.lastIndexOf('\n', start);
-        int blockEnd = existing.indexOf('\n', end);
-        text = existing.substring(0, lineStart + 1) + block + existing.substring(blockEnd + 1);
-      } else {
-        int at = insertionPoint(existing, sectionName);
-        text = existing.substring(0, at) + block + existing.substring(at);
-      }
-    } else {
-      text = "﻿<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + eol
-        + "<CommandInterface xmlns=\"http://v8.1c.ru/8.3/xcf/extrnprops\""
-        + " xmlns:xr=\"http://v8.1c.ru/8.3/xcf/readable\""
-        + " xmlns:xs=\"http://www.w3.org/2001/XMLSchema\""
-        + " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
-        + " version=\"" + version.metadataObjectVersionAttribute() + "\">" + eol
-        + block
-        + "</CommandInterface>";
-      Files.createDirectories(file.getParent());
-    }
-    Files.writeString(file, text, StandardCharsets.UTF_8);
   }
 
-  /** Точка вставки нового блока: после последней секции, идущей раньше по схеме. */
-  private static int insertionPoint(String existing, String sectionName) {
-    int anchor = -1;
-    for (String section : SECTION_ORDER) {
-      if (section.equals(sectionName)) {
-        break;
-      }
-      int end = existing.indexOf("</" + section + '>');
-      if (end >= 0) {
-        anchor = existing.indexOf('\n', end);
+  private static String renderSection(String name, List<CommandEntry> entries, EntryRenderer renderer, String eol) {
+    StringBuilder body = new StringBuilder();
+    for (CommandEntry entry : entries == null ? List.<CommandEntry>of() : entries) {
+      if (entry != null && entry.command != null && !entry.command.isBlank()) {
+        renderer.render(body, entry, eol);
       }
     }
-    if (anchor >= 0) {
-      return anchor + 1;
-    }
-    int open = existing.indexOf('>', existing.indexOf("<CommandInterface"));
-    return skipEol(existing, open + 1);
+    return body.isEmpty() ? "" : "\t<" + name + ">" + eol + body + "\t</" + name + ">" + eol;
   }
 
-  private static int skipEol(String text, int index) {
-    int out = index;
-    while (out < text.length() && (text.charAt(out) == '\r' || text.charAt(out) == '\n')) {
-      out += 1;
-    }
-    return out;
-  }
-
-  private static String section(String text, String name) {
-    int start = text.indexOf('<' + name + '>');
-    int end = text.indexOf("</" + name + '>');
-    if (start < 0 || end < 0) {
-      return "";
-    }
-    return text.substring(start, end);
-  }
-
-  private static String unescapeXml(String value) {
-    return value
-      .replace("&quot;", "\"")
-      .replace("&lt;", "<")
-      .replace("&gt;", ">")
-      .replace("&amp;", "&");
+  private static String emptyInterface(SchemaVersion version) {
+    return "\uFEFF<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n"
+      + "<CommandInterface xmlns=\"http://v8.1c.ru/8.3/xcf/extrnprops\""
+      + " xmlns:xr=\"http://v8.1c.ru/8.3/xcf/readable\""
+      + " xmlns:xs=\"http://www.w3.org/2001/XMLSchema\""
+      + " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+      + " version=\"" + version.metadataObjectVersionAttribute() + "\">\r\n"
+      + "</CommandInterface>";
   }
 
   private static String escapeXml(String value) {

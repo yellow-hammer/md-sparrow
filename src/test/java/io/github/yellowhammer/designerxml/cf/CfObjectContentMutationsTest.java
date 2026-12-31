@@ -31,12 +31,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.xml.XMLConstants;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -118,6 +122,49 @@ class CfObjectContentMutationsTest {
         .replaceAll("(" + kind + "(?:Ref|Object|RecordSet|RecordKey|List|Manager|Selection)?\\." + name + ")(?=[.<])",
           "$1Копия"));
     }
+  }
+
+  static List<Arguments> documentFormsWithJournal() throws IOException {
+    Path documents = Ssl31SubmodulePaths.configurationXml().getParent().resolve("Documents");
+    Path edt = Path.of(System.getProperty("fixtures.ssl31edt.root"), "ssl31", "src", "Documents");
+    Pattern journal = Pattern.compile("DocumentJournal\\.([^.]+)");
+    List<Arguments> cases = new ArrayList<>();
+    try (var forms = Files.find(documents, 5, (p, a) -> p.endsWith("Form.xml"))) {
+      for (Path source : forms.toList()) {
+        Path relative = documents.relativize(source);
+        String document = relative.getName(0).toString();
+        var root = XmlGraphReader.parse(source).getDocumentElement();
+        for (var parameter : XmlGraphReader.descendantsLocal(root, "Parameter")) {
+          String type = parameter.getAttributeNS(XMLConstants.W3C_XML_SCHEMA_INSTANCE_NS_URI, "type");
+          Matcher match = journal.matcher(parameter.getTextContent().trim());
+          if (type.endsWith(":MDObjectRef") && match.matches() && !document.equalsIgnoreCase(match.group(1))) {
+            cases.add(Arguments.of(documents, relative, match.group(1)));
+            cases.add(Arguments.of(edt, relative.subpath(0, 3).resolve("Form.form"), match.group(1)));
+          }
+        }
+      }
+    }
+    assertThat(cases).as("формы документов со ссылкой на журнал").isNotEmpty();
+    return cases;
+  }
+
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("documentFormsWithJournal")
+  void переименованиеДокументаНеМеняетСсылкуНаОдноимённыйЖурнал(Path documents, Path relative, String journal)
+      throws IOException {
+    String document = relative.getName(0).toString();
+    Path owner = workspace.resolve(document);
+    Path form = workspace.resolve(relative);
+    Files.createDirectories(form.getParent());
+    Files.copy(documents.resolve(relative), form);
+    String before = Files.readString(form);
+    assertThat(before).contains("DocumentObject." + document + "<", "DocumentJournal." + journal + "<");
+
+    ObjectSelfReferences.renameInForms(owner, "Document", document, journal);
+    assertThat(Files.readString(form)).contains("DocumentObject." + journal + "<", "DocumentJournal." + journal + "<")
+      .doesNotContain("DocumentObject." + document + "<");
+    ObjectSelfReferences.renameInForms(owner, "Document", journal, document);
+    assertThat(Files.readString(form)).isEqualTo(before);
   }
 
   @Test

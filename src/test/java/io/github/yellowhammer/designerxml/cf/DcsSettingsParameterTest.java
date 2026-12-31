@@ -1044,16 +1044,8 @@ class DcsSettingsParameterTest {
     assertThat(DcsXsdValidation.validate(dcs)).containsEntry("ok", true);
   }
 
-  @Test
-  void appearanceUseChangeKeepsLanguagesOfValue() throws Exception {
-    // Писатель строки языка пишет один язык конфигурации, поэтому при правке use значение, равное
-    // прочитанному, переносится дословно: иначе пропали бы остальные языки. В корпусах такой формы нет,
-    // она собрана из пустого «Текста»
-    Path dcs = copySchema(STALLED_TASKS);
-    String empty = "\t\t\t\t\t\t\t<dcscor:use>false</dcscor:use>\r\n"
-      + "\t\t\t\t\t\t\t<dcscor:parameter>Текст</dcscor:parameter>\r\n"
-      + "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\"/>\r\n";
-    String languages = "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\">\r\n"
+  private static String appearanceTextLanguages() {
+    return "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\">\r\n"
       + "\t\t\t\t\t\t\t\t<v8:item>\r\n"
       + "\t\t\t\t\t\t\t\t\t<v8:lang>ru</v8:lang>\r\n"
       + "\t\t\t\t\t\t\t\t\t<v8:content>Текст РУ</v8:content>\r\n"
@@ -1063,6 +1055,68 @@ class DcsSettingsParameterTest {
       + "\t\t\t\t\t\t\t\t\t<v8:content>Text EN</v8:content>\r\n"
       + "\t\t\t\t\t\t\t\t</v8:item>\r\n"
       + "\t\t\t\t\t\t\t</dcscor:value>\r\n";
+  }
+
+  @Test
+  void одноимённыеПараметрыНеОбмениваютсяПереводами() throws Exception {
+    Path dcs = copySchema(STALLED_TASKS);
+    String source = read(dcs);
+    String head = "\t\t\t\t\t\t\t<dcscor:parameter>Текст</dcscor:parameter>\r\n";
+    int at = source.indexOf(head + "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\"/>");
+    assertThat(at).isNotNegative();
+    int start = source.lastIndexOf("<dcscor:item ", at);
+    start = source.lastIndexOf('\n', start) + 1;
+    int end = source.indexOf("\r\n", source.indexOf("</dcscor:item>", at)) + 2;
+    String original = source.substring(start, end);
+    String first = original.substring(0, at - start + head.length()) + appearanceTextLanguages()
+      + original.substring(original.lastIndexOf("\r\n", original.indexOf("</dcscor:item>")) + 2);
+    String second = first.replace("Текст РУ", "Второй").replace("Text EN", "Second");
+    String text = replaceFirst(source, original, first + second);
+    Files.writeString(dcs, text, StandardCharsets.UTF_8);
+    List<Map<String, Object>> items =
+      list(map(settings(dcs, STALLED_TASKS_VARIANT).get("conditionalAppearance")).get("items"));
+    int index = java.util.stream.IntStream.range(0, items.size())
+      .filter(i -> GSON.toJson(items.get(i)).contains("Текст РУ")).findFirst().orElseThrow();
+    Map<String, Object> item = items.get(index);
+    List<Map<String, Object>> appearance = new ArrayList<>(list(item.get("appearance")));
+    item.put("appearance", appearance);
+    List<Map<String, Object>> texts = appearance.stream().filter(p -> "Текст".equals(p.get("parameter"))).toList();
+    assertThat(texts).hasSize(2);
+    texts.forEach(p -> p.put("use", true));
+    String flag = "\t\t\t\t\t\t\t<dcscor:use>false</dcscor:use>\r\n";
+    DcsSettingsEdit.setAppearanceItem(dcs, SchemaVersion.V2_20, STALLED_TASKS_VARIANT,
+      Map.of("path", List.of(), "index", index, "item", item));
+    assertThat(read(dcs)).isEqualTo(text.replace(first + second, (first + second).replace(flag, "")));
+    assertThat(DcsXsdValidation.validate(dcs)).containsEntry("ok", true);
+
+    // При перестановке совпадение значения важнее положения одноимённого параметра.
+    texts.forEach(p -> p.put("use", false));
+    Collections.swap(appearance, appearance.indexOf(texts.get(0)), appearance.indexOf(texts.get(1)));
+    DcsSettingsEdit.setAppearanceItem(dcs, SchemaVersion.V2_20, STALLED_TASKS_VARIANT,
+      Map.of("path", List.of(), "index", index, "item", item));
+    assertThat(read(dcs)).isEqualTo(text.replace(first + second, second + first));
+
+    // Если заодно изменили текст и оба флага, второму параметру всё ещё нужен его перевод.
+    texts.forEach(p -> p.put("use", true));
+    Collections.swap(appearance, appearance.indexOf(texts.get(0)), appearance.indexOf(texts.get(1)));
+    texts.get(0).put("value", List.of(Map.of("type", "v8:LocalStringType", "decoded", "Правка")));
+    DcsSettingsEdit.setAppearanceItem(dcs, SchemaVersion.V2_20, STALLED_TASKS_VARIANT,
+      Map.of("path", List.of(), "index", index, "item", item));
+    String changed = (first + second).replace(flag, "").replace("Текст РУ", "Правка");
+    assertThat(read(dcs)).isEqualTo(text.replace(first + second, changed));
+    assertThat(DcsXsdValidation.validate(dcs)).containsEntry("ok", true);
+  }
+
+  @Test
+  void appearanceUseChangeKeepsLanguagesOfValue() throws Exception {
+    // Писатель строки языка пишет один язык конфигурации, поэтому при правке use значение, равное
+    // прочитанному, переносится дословно: иначе пропали бы остальные языки. В корпусах такой формы нет,
+    // она собрана из пустого «Текста»
+    Path dcs = copySchema(STALLED_TASKS);
+    String empty = "\t\t\t\t\t\t\t<dcscor:use>false</dcscor:use>\r\n"
+      + "\t\t\t\t\t\t\t<dcscor:parameter>Текст</dcscor:parameter>\r\n"
+      + "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\"/>\r\n";
+    String languages = appearanceTextLanguages();
     String head = "\t\t\t\t\t\t\t<dcscor:parameter>Текст</dcscor:parameter>\r\n";
     String text = replaceFirst(read(dcs), empty, empty.replace(
       "\t\t\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\"/>\r\n", languages));
