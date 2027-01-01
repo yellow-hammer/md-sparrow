@@ -71,8 +71,11 @@ submodule **`fixtures/samples-1c-platform`** (см. [scaffold-golden.md](scaffol
 
 ## Пустая выгрузка (`init-empty-cf`)
 
-Подкоманда **`init-empty-cf`** (`EmptyCfScaffold.writeEmptyTree`) **сначала полностью очищает** `src/cf`,
-затем пишет минимальный каталог из golden-эталона версии:
+При очистке каталога выгрузки `init-empty-cf` и `init-empty-cfe` сохраняют в его корне
+`.git`, `.gitignore`, `.gitattributes`, `.vscode`, `packagedef`, `README`, `README.md` и `tests`.
+При удалении остального содержимого команда не переходит по символическим ссылкам и точкам соединения.
+
+Затем `init-empty-cf` (`EmptyCfScaffold.writeEmptyTree`) создаёт минимальную выгрузку из эталона версии.
 
 - `Configuration.xml` — эталон с `ChildObjects`, обрезанным до языка «Русский»; `DefaultLanguage` —
   `Language.Русский`, имя по умолчанию **«Конфигурация»**, пустые синоним/поставщик/версия; UUID ремапятся

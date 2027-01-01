@@ -23,8 +23,12 @@ package io.github.yellowhammer.designerxml.cf;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Stream;
 
 /**
@@ -32,12 +36,14 @@ import java.util.stream.Stream;
  */
 public final class CfTreeDelete {
 
+  private static final Set<String> PROJECT_ENTRIES = Set.of(
+    ".git", ".gitignore", ".gitattributes", ".vscode", "packagedef", "readme", "readme.md", "tests");
+
   private CfTreeDelete() {
   }
 
   /**
-   * Удаляет всё содержимое каталога выгрузки ({@code src/cf}): объекты метаданных, старые корневые XML и
-   * т.д. Сам каталог {@code cfRoot} остаётся (создаётся заново при необходимости вызывающим кодом).
+   * Очищает каталог выгрузки, сохраняя служебные файлы проекта и тесты в его корне.
    *
    * @param cfRoot каталог выгрузки; если отсутствует или не каталог — без действия / {@link IllegalArgumentException}
    */
@@ -55,6 +61,9 @@ public final class CfTreeDelete {
     }
     try (Stream<Path> stream = Files.list(cfRoot)) {
       for (Path child : stream.toList()) {
+        if (PROJECT_ENTRIES.contains(child.getFileName().toString().toLowerCase(Locale.ROOT))) {
+          continue;
+        }
         deleteRecursively(child);
       }
     }
@@ -72,7 +81,12 @@ public final class CfTreeDelete {
   }
 
   private static void deleteRecursively(Path path) throws IOException {
-    if (Files.isDirectory(path)) {
+    // Ссылка или точка соединения Windows может вести обратно в tests или .git.
+    var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    if (attributes.isSymbolicLink() || attributes.isOther()) {
+      return;
+    }
+    if (attributes.isDirectory()) {
       try (Stream<Path> stream = Files.list(path)) {
         for (Path child : stream.toList()) {
           deleteRecursively(child);
