@@ -26,11 +26,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Очистка каталога выгрузки не трогает проект 1С:EDT. */
+/** Очистка каталога выгрузки. */
 class CfTreeDeleteTest {
 
   @TempDir
@@ -46,6 +49,44 @@ class CfTreeDeleteTest {
     CfTreeDelete.deleteAllContents(dump);
 
     assertThat(dump).isEmptyDirectory();
+  }
+
+  @Test
+  void вКорнеВыгрузкиСохраняютсяФайлыПроектаИТесты() throws Exception {
+    var keep = List.of(".git/HEAD", ".gitignore", ".gitattributes", ".vscode/settings.json",
+      "packagedef", "README.md", "README", "tests/cfe/test.txt");
+    for (String name : keep) {
+      Path file = workspace.resolve(name);
+      Files.createDirectories(file.getParent());
+      Files.writeString(file, name);
+    }
+    Files.createFile(workspace.resolve("other.txt"));
+    Files.createDirectories(workspace.resolve("Catalogs/tests"));
+
+    CfTreeDelete.deleteAllContents(workspace);
+
+    for (String name : keep) {
+      assertThat(Files.readString(workspace.resolve(name))).isEqualTo(name);
+    }
+    assertThat(workspace.resolve("other.txt")).doesNotExist();
+    assertThat(workspace.resolve("Catalogs")).doesNotExist();
+  }
+
+  @Test
+  void файлGitВРабочемДеревеСохраняется() throws Exception {
+    Path git = Files.createFile(workspace.resolve(".git"));
+    CfTreeDelete.deleteAllContents(workspace);
+    assertThat(git).isRegularFile();
+  }
+
+  @Test
+  @DisabledOnOs(OS.WINDOWS)
+  void очисткаНеЗаходитВТестыПоСсылке() throws Exception {
+    Path tests = Files.createDirectory(workspace.resolve("tests"));
+    Path file = Files.createFile(tests.resolve("keep.txt"));
+    Files.createSymbolicLink(workspace.resolve("link"), tests);
+    CfTreeDelete.deleteAllContents(workspace);
+    assertThat(file).isRegularFile();
   }
 
   @Test
